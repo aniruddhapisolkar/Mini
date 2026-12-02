@@ -1,8 +1,8 @@
 # Mini — Next Steps (Remaining Work)
 
-Reference for follow-up agents. State as of latest main: 283 tests passing, typecheck clean, zero runtime deps, ~236K bundled (tree-shakeable). All 6 modules implemented; not yet at full parity with inspirations.
+Reference for follow-up agents. State as of latest main: 290 tests passing, typecheck clean, zero runtime deps, ~236K bundled (tree-shakeable). All 6 modules implemented; not yet at full parity with inspirations.
 
-Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \brack, withdelims variants), \pmod/\mod/\pod full, \surd/\maltese/\minuso, \leftroot/\uproot, \smash[t]/[b], \mathop/\mathbin/\mathrel/\mathopen/\mathclose/\mathpunct/\mathinner/\mathord atom typing, \multicolumn/\multirow, \arraystretch, \href/\htmlClass trust handling, \includegraphics options, smallmatrix sizing, \nonumber/\notag. MiniText: CommonMark delimiter-run emphasis algorithm, link destination/title escape+entity handling, href percent-encoding, entity fixes (U+FFFD). CommonMark spec: 454/652 (69.6%).
+Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \brack, withdelims variants), \pmod/\mod/\pod full, \surd/\maltese/\minuso, \leftroot/\uproot, \smash[t]/[b], \mathop/\mathbin/\mathrel/\mathopen/\mathclose/\mathpunct/\mathinner/\mathord atom typing, \multicolumn/\multirow, \arraystretch, \href/\htmlClass trust handling, \includegraphics options, smallmatrix sizing, \nonumber/\notag, \gdef/\xdef/\global (macros persist + shadow builtins), \relax, \textcircled, \hdashline/\cdashline, mhchem arrows (->, <-, <=>, <->, <~>). MiniText: CommonMark delimiter-run emphasis algorithm, link destination/title escape+entity handling, href percent-encoding, entity fixes (U+FFFD), exact code-span backtick runs, spec list-item indent model (rules 1-3), setext integration, thematic/ATX rules, fenced-code info strings, HTML block types 1-7. CommonMark spec: 533/652 (81.7%).
 
 ## 1. MiniMath (Alice) — KaTeX parity (highest priority)
 
@@ -47,14 +47,15 @@ Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \
 - Add `aria-label` with LaTeX source (done).
 
 ### mhchem (chemistry)
-- Current: basic \ce with subscripts/superscripts.
-- Needed: bonds (-, =, #, ~>, <~), arrows (->, <-, <=>), charges (^{2+}), states (^{aq}), complexes, isotopes, etc.
+- Current: \ce with subscripts/superscripts, charges, states, bonds-as-text, arrows (->, <-, <=>, <->, <~>, =>).
+- Needed: `~>`/`<~` bonds, `{-}` explicit bonds, complexes, isotope syntax polish.
 - Consider vendoring KaTeX's mhchem extension or reimplementing.
 
 ### Macros
 - Current: \def, \newcommand, \renewcommand, \providecommand (basic string storage).
 - Needed: argument substitution (#1..#9), \gdef/\xdef/\global persistence, \@ifstar, \@ifnextchar, \expandafter, \noexpand, \relax.
-- Persistent macros between expressions (gdef).
+- Persistent macros between expressions (gdef) (done — options.macros persistence)
+- Needed still: argument substitution refinements, \@ifstar, \@ifnextchar, \expandafter.
 
 ### Incremental/streaming rendering
 - Current: createMathStream (basic), update() (full re-render).
@@ -283,8 +284,8 @@ Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \
 
 ## 11. Testing
 
-- 283 tests passing (10 test files).
-- Need: full CommonMark spec harness (currently 454/652 = 69.6%).
+- 290 tests passing (10 test files).
+- Need: full CommonMark spec harness (currently 533/652 = 81.7%).
 - KaTeX compatibility tests against KaTeX test corpus.
 - Cross-module integration tests (beyond registration).
 - Visual regression tests.

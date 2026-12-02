@@ -149,7 +149,22 @@ export class Parser {
 
   private parseCommand(): N.ParseNode | null {
     const t = this.next(); // command token
-    const name = t.value;
+    return this.parseCommandInner(t.value);
+  }
+
+  private parseCommandInner(name: string): N.ParseNode | null {
+
+    // user-defined macros shadow builtins
+    if (name !== "def" && name !== "newcommand" && name !== "renewcommand" && name !== "providecommand" && name !== "gdef" && name !== "xdef" && this.macros[name]) {
+      const macro = this.macros[name]!;
+      const args: N.Expression[] = [];
+      for (let i = 0; i < macro.params; i++) {
+        const arg = this.parseGroupOrAtom();
+        args.push(Array.isArray(arg) ? arg : [arg]);
+      }
+      const expanded = this.expandMacro(macro.body, args);
+      return this.parseSupSub({ type: "group", mode: this.mode, body: expanded } as N.ParseNode);
+    }
 
     // macro expansion (options)
     if (this.options.macros) {
@@ -206,6 +221,52 @@ export class Parser {
           }
         }
       }
+      return null;
+    }
+
+    // \gdef, \xdef — global definitions persist across expressions
+    if (name === "gdef" || name === "xdef") {
+      let macroName = "";
+      if (this.peek().type === "command") macroName = this.next().value;
+      else if (this.peek().type === "group_open") {
+        this.next();
+        const inner = this.parseExpression();
+        this.expect("group_close");
+        macroName = inner.map(n => (n as any).text ?? "").join("").replace(/^\\/, "");
+      }
+      let params = 0;
+      while (this.peek().type === "text" && this.peek().value === "#") {
+        this.next();
+        const d = this.next();
+        params = Math.max(params, parseInt(d.value, 10) || 0);
+      }
+      let body: N.Expression = [];
+      if (this.peek().type === "group_open") {
+        this.next();
+        body = this.parseExpression();
+        this.expect("group_close");
+      }
+      if (macroName) {
+        this.macros[macroName] = { params, body };
+        // persist as source text for later expressions
+        if (!this.options.macros) this.options.macros = {};
+        this.options.macros[macroName] = body.map(n => (n as any).text ?? "").join("");
+      }
+      return null;
+    }
+
+    // \global prefix: \global\def\foo{...} / \global\gdef...
+    if (name === "global") {
+      const nx = this.peek();
+      if (nx.type === "command") {
+        this.next();
+        return this.parseCommandInner(nx.value);
+      }
+      return null;
+    }
+
+    // \relax, \noexpand — no-ops in math rendering
+    if (name === "relax" || name === "noexpand") {
       return null;
     }
 
@@ -311,7 +372,7 @@ export class Parser {
         name === "overgroup" || name === "undergroup" || name === "Overrightarrow" ||
         name === "overbracket" || name === "underbracket" || name === "overlinesegment" ||
         name === "underlinesegment" || name === "widecheck" || name === "utilde" ||
-        name === "mathring" || name === "dddot" || name === "ddddot") {
+        name === "mathring" || name === "dddot" || name === "ddddot" || name === "textcircled") {
       const base = this.parseGroupOrAtom();
       return this.parseSupSub({ type: "accent", mode: this.mode, label: name, base } as N.ParseNode);
     }
@@ -880,46 +941,6 @@ export class Parser {
       }
       return null;
     }
-    if (name === "ce" || name === "cee" || name === "pu") {
-      // Basic mhchem-style: parse group as text, apply subscripts/superscripts
-      let src = "";
-      if (this.peek().type === "group_open") {
-        this.next();
-        const inner = this.parseExpression();
-        this.expect("group_close");
-        src = inner.map(n => (n as any).text ?? "").join("");
-      } else if (this.peek().type === "text") {
-        src = this.next().value;
-      }
-      // Render as mathord with subscripts via simple transform: digits after letters -> subscript
-      const nodes: N.ParseNode[] = [];
-      let i = 0;
-      while (i < src.length) {
-        const ch = src[i]!;
-        if (/[A-Za-z]/.test(ch)) {
-          let sym = ch;
-          i++;
-          while (i < src.length && /[A-Za-z]/.test(src[i]!)) { sym += src[i]; i++; }
-          nodes.push({ type: "mathord", mode: this.mode, text: sym } as N.ParseNode);
-        } else if (/[0-9]/.test(ch)) {
-          let num = ch; i++;
-          while (i < src.length && /[0-9]/.test(src[i]!)) { num += src[i]; i++; }
-          nodes.push({ type: "supsub", mode: this.mode, base: undefined, sub: [{ type: "mathord", mode: this.mode, text: num } as N.ParseNode] } as N.ParseNode);
-        } else if (ch === "^") {
-          i++;
-          let charge = "";
-          if (i < src.length && src[i] === "{") { i++; while (i < src.length && src[i] !== "}") { charge += src[i]; i++; } i++; }
-          else { charge = src[i] || ""; i++; }
-          nodes.push({ type: "supsub", mode: this.mode, sup: [{ type: "mathord", mode: this.mode, text: charge } as N.ParseNode] } as N.ParseNode);
-        } else if (ch === "_" || ch === " ") {
-          i++;
-        } else {
-          nodes.push({ type: "mathord", mode: this.mode, text: ch } as N.ParseNode);
-          i++;
-        }
-      }
-      return this.parseSupSub({ type: "group", mode: this.mode, body: nodes } as N.ParseNode);
-    }
     if (name === "pod") {
       const body = this.parseGroupOrAtom();
       const b = Array.isArray(body) ? body : [body];
@@ -949,16 +970,21 @@ export class Parser {
       return this.parseSupSub({ type: "colorbox", mode: this.mode, color, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
     }
     // \\ce (mhchem-ish basic)
-    if (name === "ce" || name === "cee") {
+    if (name === "ce" || name === "cee" || name === "pu") {
       let raw = "";
       if (this.peek().type === "group_open") {
         this.next();
         const inner = this.parseExpression();
         this.expect("group_close");
-        raw = inner.map(n => (n as any).text ?? "").join("");
+        raw = exprToSource(inner);
       }
       const transformed = raw
+        .replace(/<=>/g, "\\rightleftarrows ")
+        .replace(/<=>>/g, "\\dblrightleftarrows ")
+        .replace(/<->/g, "\\leftrightarrow ")
+        .replace(/<~>/g, "\\leftrightsquiggarrow ")
         .replace(/->/g, "\\rightarrow ")
+        .replace(/<-/g, "\\leftarrow ")
         .replace(/=>/g, "\\Rightarrow ")
         .replace(/([A-Za-z)\]])(\d+)/g, "$1_{$2}");
       const p = new Parser(transformed || raw, this.mode, { ...this.options, macros: undefined });
@@ -979,7 +1005,7 @@ export class Parser {
     }
 
     // default: unknown command -> render as text (or error)
-    if (this.options.throwOnError) throw new ParseError("Unknown command: \\" + name, t.loc);
+    if (this.options.throwOnError) throw new ParseError("Unknown command: \\" + name);
     return this.parseSupSub({ type: "mathord", mode: this.mode, text: "\\" + name } as N.ParseNode);
   }
 
@@ -1045,11 +1071,11 @@ export class Parser {
       const p = this.peek();
       if (p.type === "end") break;
       if (p.type === "eof") break;
-      if (p.type === "command" && (p.value === "hline" || p.value === "cline")) {
+      if (p.type === "command" && (p.value === "hline" || p.value === "cline" || p.value === "hdashline" || p.value === "cdashline")) {
         this.next();
-        if (p.value === "cline") { /* consume optional [range] */ if (this.peek().type === "group_open") { this.next(); this.parseExpression(); this.expect("group_close"); } }
+        if (p.value === "cline" || p.value === "cdashline") { /* consume optional [range] */ if (this.peek().type === "group_open") { this.next(); this.parseExpression(); this.expect("group_close"); } }
         if (currentCell.length || currentRow.length) { flushCell(); rows.push(currentRow); currentRow = []; }
-        rows.push([{ type: "hline", mode: this.mode } as any]);
+        rows.push([{ type: "hline", mode: this.mode, dashed: p.value === "hdashline" || p.value === "cdashline" } as any]);
         continue;
       }
       if (p.type === "align") { this.next(); flushCell(); continue; }
@@ -1229,6 +1255,25 @@ function parseGraphicsOpts(opts: string): Record<string, string> {
     const key = kv.slice(0, eq).trim();
     const val = kv.slice(eq + 1).trim();
     if (key) out[key] = val;
+  }
+  return out;
+}
+
+// reconstruct approximate LaTeX source from parsed nodes (for \ce re-parsing)
+function exprToSource(expr: N.Expression): string {
+  let out = "";
+  for (const n of expr) {
+    const t = (n as any).type;
+    if (t === "mathord" || t === "text" || t === "bin" || t === "rel" || t === "ord") out += String((n as any).text ?? "");
+    else if (t === "spacing") out += " ";
+    else if (t === "group" || t === "macro") out += exprToSource(Array.isArray((n as any).body) ? (n as any).body : []);
+    else if (t === "supsub") {
+      const base = (n as any).base ? exprToSource([(n as any).base]) : "";
+      if ((n as any).sub) out += base + "_" + exprToSource((n as any).sub as N.Expression);
+      else if ((n as any).sup) out += base + "^" + exprToSource((n as any).sup as N.Expression);
+      else out += base;
+    }
+    // skip unknown node types
   }
   return out;
 }
