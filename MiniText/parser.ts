@@ -51,12 +51,12 @@ function isBlank(line: string): boolean {
 }
 
 function isThematicBreak(line: string): boolean {
-  const t = line.trim();
-  if (!/^[*_\-]{3,}$/.test(t.replace(/\s/g, ""))) return false;
-  // must be all same char with optional spaces
-  const chars = t.replace(/\s/g, "");
+  // up to 3 spaces of indentation; the rest must be 3+ of one marker char
+  // with only spaces/tabs between (tabs were expanded at line level)
+  const t = line.replace(/^[ \t]{0,3}/, "");
+  if (!/^[-*_]/.test(t)) return false;
+  const chars = t.replace(/[ \t]/g, "");
   if (!/^(.)\1{2,}$/.test(chars)) return false;
-  // ensure at least 3 marker chars
   return chars.length >= 3;
 }
 
@@ -84,9 +84,11 @@ function decodeEntity(s: string): string {
     const hex = s.startsWith("&#x") || s.startsWith("&#X");
     const num = hex ? parseInt(s.slice(3), 16) : parseInt(s.slice(2), 10);
     if (isNaN(num)) return s;
-    // Per spec: 0 and out-of-range code points become U+FFFD
-    if (num === 0 || num > 0x10FFFF) return "\uFFFD";
-    try { return String.fromCodePoint(num); } catch { return "\uFFFD"; }
+    // Per spec: 0 becomes U+FFFD; code points beyond the Unicode range are
+    // not character references at all (left literal)
+    if (num === 0 || (num >= 0xD800 && num <= 0xDFFF)) return "\uFFFD";
+    if (num > 0x10FFFF) return s;
+    try { return String.fromCodePoint(num); } catch { return s; }
   }
   const name = s.slice(1, -1);
   if (Object.prototype.hasOwnProperty.call(HTML5_ENTITIES, name)) return HTML5_ENTITIES[name]!;
@@ -127,24 +129,25 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
 
     // code span
     if (ch === "`") {
-      // count backticks
       let j = i;
       while (j < n && text[j] === "`") j++;
       const ticks = j - i;
-      // find closing
-      const closeSeq = "`".repeat(ticks);
-      let k = text.indexOf(closeSeq, j);
-      // ensure not part of longer run: find exact run length
-      while (k !== -1) {
-        // check char after close run isn't backtick
-        const after = k + ticks;
-        if (after >= n || text[after] !== "`") break;
-        k = text.indexOf(closeSeq, k + 1);
+      // find a closing backtick string of exactly `ticks` length
+      let k = -1;
+      let p = j;
+      while (p < n) {
+        if (text[p] === "`") {
+          let q = p;
+          while (q < n && text[q] === "`") q++;
+          if (q - p === ticks) { k = p; break; }
+          p = q;
+        } else {
+          p++;
+        }
       }
       if (k !== -1) {
         flushBuf();
-        let code = text.slice(j, k);
-        // strip one leading/trailing space if both present and code has non-space
+        let code = text.slice(j, k).replace(/\n/g, " ");
         if (code.length >= 2 && code.startsWith(" ") && code.endsWith(" ") && /\S/.test(code)) {
           code = code.slice(1, -1);
         }
@@ -152,9 +155,9 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
         i = k + ticks;
         continue;
       }
-      // no close: treat backticks as text
-      buf += ch;
-      i++;
+      // no close: treat the run as literal text
+      buf += "`".repeat(ticks);
+      i = j;
       continue;
     }
 
@@ -327,6 +330,8 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
     i++;
   }
 
+  // trailing whitespace at the very end of the content is insignificant
+  buf = buf.replace(/[ \t]+$/, "");
   flushBuf();
   // match emphasis delimiter runs (CommonMark algorithm)
   const nodes = processEmphasisTokens(out as Array<InlineNode | DelimRun>);
@@ -676,34 +681,39 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
     }
 
     // ATX heading
-    const atx = lines[i]!.match(/^(#{1,6})(?:[ \t]+|$)(.*)$/);
+    const atx = lines[i]!.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*$)/);
     if (atx) {
-      const hashes = atx[1]!;
-      const rest = atx[2]!;
-      const level = hashes.length;
-      const content = rest.trim().replace(/\s+#+\s*$/, ""); // strip trailing hashes
-      blocks.push({ type: "heading", level, children: parseInlines(content, opts, refs) });
+      const level = atx[1]!.length;
+      let rest = atx[2] ?? "";
+      if (/^[ \t]*#+[ \t]*$/.test(rest)) {
+        // the entire content is a closing sequence
+        rest = "";
+      } else {
+        rest = rest.trim().replace(/[ \t]+#+[ \t]*$/, "");
+      }
+      blocks.push({ type: "heading", level, children: parseInlines(rest, opts, refs) });
       i++;
       continue;
     }
 
     // fenced code block
-    const fence = lines[i]!.match(/^(`{3,}|~{3,})(.*)$/);
-    if (fence) {
+    const fence = lines[i]!.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fence && !(fence[1]![0] === "`" && fence[2]!.includes("`"))) {
       const marker = fence[1]!;
       const info = fence[2]!;
-      const lang = (info.trim().split(/\s+/)[0]) || "";
       const char = marker[0];
       const minLen = marker.length;
+      const openIndent = countIndent(lines[i]!);
+      const lang = unescapeAndDecode(info.trim().split(/[ \t]+/)[0] ?? "");
       i++;
       const codeLines: string[] = [];
       while (i < end) {
-        const closeMatch = lines[i]!.match(/^(`{3,}|~{3,})\s*$/);
-        if (closeMatch && closeMatch[1]![0] === char && closeMatch[1]!.length >= minLen) {
+        const closeM = lines[i]!.match(char === "`" ? /^ {0,3}(`{3,})[ \t]*$/ : /^ {0,3}(~{3,})[ \t]*$/);
+        if (closeM && closeM[1]![0] === char && closeM[1]!.length >= minLen) {
           i++;
           break;
         }
-        codeLines.push(lines[i]!);
+        codeLines.push(openIndent > 0 ? lines[i]!.replace(new RegExp(`^ {1,${openIndent}}`), "") : lines[i]!);
         i++;
         if (i >= end) break;
       }
@@ -711,14 +721,7 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
       continue;
     }
 
-    // setext heading (check before paragraph)
-    if (i + 1 < end && !isBlank(lines[i]!) && !isBlank(lines[i + 1]!) && !isBlockStart(lines[i]!) && (/^=+\s*$/.test(lines[i + 1]!.trim()) || /^-+\s*$/.test(lines[i + 1]!.trim()))) {
-      const level = /^=/.test(lines[i + 1]!.trim()) ? 1 : 2;
-      // ensure underline not thematic-ish; require at least one =/-
-      blocks.push({ type: "heading", level, children: parseInlines(lines[i]!.trim(), opts, refs) });
-      i += 2;
-      continue;
-    }
+    // setext headings are handled inside paragraph collection below
 
     // blockquote
     if (/^ {0,3}>/.test(lines[i]!)) {
@@ -758,8 +761,8 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
     }
 
     // list
-    const listMatch = lines[i]!.match(/^ {0,3}([-+*]|\d{1,9}[.)])[ \t]/);
-    if (listMatch) {
+    const listMatch = lines[i]!.match(/^ {0,3}([-+*]|\d{1,9}[.)])(?:[ \t]|$)/);
+    if (listMatch && !isThematicBreak(lines[i]!)) {
       const { items, newI } = parseList(lines, opts, refs, i, end);
       blocks.push(items);
       i = newI;
@@ -774,12 +777,26 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
       continue;
     }
 
-    // html block (simplified): starts with block-level tag
-    if (/^ {0,3}<!--/.test(lines[i]!) || /^ {0,3}<\?/.test(lines[i]!) || /^ {0,3}<!\[CDATA\[/.test(lines[i]!) || /^ {0,3}<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s|>|\/)/i.test(lines[i]!)) {
+    // html block (spec types 1-7)
+    const hType = htmlBlockType(lines[i]!);
+    if (hType) {
       const htmlLines: string[] = [];
-      while (i < end && !isBlank(lines[i]!)) {
-        htmlLines.push(lines[i]!);
+      const tagName = hType === 1 ? (lines[i]!.match(/^ {0,3}<(script|pre|style|textarea)/i)![1]!.toLowerCase()) : "";
+      const endRe = hType === 1 ? new RegExp(`</${tagName}`, "i")
+        : hType === 2 ? /-->/
+        : hType === 3 ? /\?>/
+        : hType === 4 ? />/
+        : hType === 5 ? /\]\]>/
+        : null;
+      while (i < end) {
+        const l = lines[i]!;
+        htmlLines.push(l);
         i++;
+        if (hType <= 5) {
+          if (endRe!.test(l)) break;
+        } else {
+          if (isBlank(l)) { htmlLines.pop(); i--; break; }
+        }
       }
       blocks.push({ type: "htmlBlock", value: htmlLines.join("\n") });
       continue;
@@ -825,121 +842,216 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
       continue;
     }
 
-    // paragraph (default)
+    // paragraph (default); may end in a setext heading underline
     const paraLines: string[] = [];
-    while (i < end && !isBlank(lines[i]!) && !isBlockStart(lines[i]!)) {
-      paraLines.push(lines[i]!);
+    let setextLevel: number | null = null;
+    while (i < end) {
+      const line = lines[i]!;
+      if (isBlank(line)) break;
+      if (paraLines.length > 0) {
+        // setext underline candidate (takes precedence over thematic break)
+        const under = line.replace(/^ {0,3}/, "");
+        if (/^=+[ \t]*$/.test(under)) { setextLevel = 1; i++; break; }
+        if (/^-+[ \t]*$/.test(under)) { setextLevel = 2; i++; break; }
+      }
+      if (paraLines.length > 0 && interruptsParagraph(line)) break;
+      // paragraph lines: leading whitespace stripped (spec: initial spaces removed)
+      paraLines.push(line.replace(/^[ \t]+/, ""));
       i++;
     }
-    // join with soft break (space for markdown paragraphs, but preserve hard breaks)
-    if (paraLines.length === 0) { i++; continue; }
-    const paraText = paraLines.join("\n");
-    blocks.push({ type: "paragraph", children: parseInlines(paraText, opts, refs) });
+    if (setextLevel !== null) {
+      blocks.push({ type: "heading", level: setextLevel, children: parseInlines(paraLines.join("\n"), opts, refs) });
+    } else if (paraLines.length > 0) {
+      blocks.push({ type: "paragraph", children: parseInlines(paraLines.join("\n"), opts, refs) });
+    } else {
+      i++;
+    }
   }
   return blocks;
+}
+
+// blocks that may interrupt an open paragraph, with the spec's restrictions
+function interruptsParagraph(line: string): boolean {
+  if (!isBlockStart(line)) return false;
+  // type 7 HTML blocks cannot interrupt a paragraph
+  if (htmlBlockType(line) === 7) return false;
+  // setext underlines can't interrupt (handled in paragraph loop); thematic break can
+  const lm = line.match(/^ {0,3}([-+*]|\d{1,9}[.)])[ \t](.*)$/);
+  if (lm) {
+    const marker = lm[1]!;
+    const content = (lm[2] ?? "").trim();
+    // empty items cannot interrupt a paragraph; ordered items must start with 1
+    if (content === "") return false;
+    if (/\d/.test(marker) && parseInt(marker, 10) !== 1) return false;
+  }
+  return true;
+}
+
+// spec block-tag names for HTML block type 6
+const HTML_BLOCK_TAGS = new Set([
+  "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption",
+  "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+  "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset",
+  "h1", "h2", "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe",
+  "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
+  "optgroup", "option", "p", "param", "search", "section", "source", "summary",
+  "table", "tbody", "td", "tfoot", "th", "thead", "title", "tr", "track", "ul",
+]);
+
+// returns HTML block type 1-7, or 0 if not an HTML block start
+function htmlBlockType(line: string): number {
+  if (/^ {0,3}<!\[CDATA\[/.test(line)) return 5;
+  if (/^ {0,3}<!--/.test(line)) return 2;
+  if (/^ {0,3}<\?/.test(line)) return 3;
+  if (/^ {0,3}<![A-Z]/.test(line)) return 4;
+  if (/^ {0,3}<(script|pre|style|textarea)(?:[ \t]|>|$)/i.test(line)) return 1;
+  const m = line.match(/^ {0,3}<\/?([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>]|$)/);
+  if (m && HTML_BLOCK_TAGS.has(m[1]!.toLowerCase())) return 6;
+  // type 7: a complete tag alone on the line
+  if (/^ {0,3}<\/?[a-zA-Z][a-zA-Z0-9-]*(?:[ \t]+[^<>]*?)?\/?>(?:[ \t]*)$/.test(line)) return 7;
+  return 0;
 }
 
 function isBlockStart(line: string): boolean {
   if (isBlank(line)) return true;
   if (isThematicBreak(line)) return true;
-  if (/^#{1,6}(?:\s|$)/.test(line)) return true;
-  if (/^(`{3,}|~{3,})/.test(line)) return true;
+  if (/^ {0,3}#{1,6}(?:[ \t]|$)/.test(line)) return true;
+  if (/^ {0,3}(`{3,}|~{3,})/.test(line)) return true;
   if (/^ {0,3}>/.test(line)) return true;
   if (/^ {0,3}([-+*]|\d{1,9}[.)])\s/.test(line)) return true;
-  if (/^ {0,3}<!--/.test(line) || /^ {0,3}<\?/.test(line) || /^ {0,3}<!\[CDATA\[/.test(line) || /^ {0,3}<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s|>|\/)/i.test(line)) return true;
+  if (htmlBlockType(line) > 0) return true;
   return false;
 }
 
 // ---------- list parsing ----------
 
-function parseList(lines: string[], opts: Required<ParseOptions>, refs: Map<string, LinkReference>, start: number, end: number): { items: BlockNode; newI: number } {
-  const firstMatch = lines[start]!.match(/^ {0,3}([-+*]|\d{1,9}[.)])[ \t]/)!;
-  const marker = firstMatch[1]!;
+// Parse a potential list marker line per the spec's rules 1–3.
+function parseMarkerLine(line: string): {
+  indent: number; marker: string; ordered: boolean; num: number; delim: string;
+  contentIndent: number; firstContent: string; blankItem: boolean;
+} | null {
+  const m = line.match(/^([ \t]{0,3})([-+*]|\d{1,9}[.)])([ \t]*)(.*)$/);
+  if (!m) return null;
+  const indent = m[1]!.length;
+  const marker = m[2]!;
   const ordered = /\d/.test(marker);
-  const startNum = ordered ? parseInt(marker, 10) : 1;
-  const bulletChar = ordered ? null : marker;
-  const items: any[] = [];
-  let i = start;
-  let tight = true;
-  let hasInternalBlank = false;
-  let sawBlankBetween = false;
-  // We'll collect items: each item starts with marker; content may span multiple lines indented.
-  const itemStarts: number[] = [];
+  const num = ordered ? parseInt(marker, 10) : 1;
+  const delim = ordered ? marker[marker.length - 1]! : "";
+  const spaces = m[3]!.length;
+  const rest = m[4] ?? "";
+  if (rest.trim() === "") {
+    // rule 2: blank first line; content indent = indent + W + 1
+    return { indent, marker, ordered, num, delim, contentIndent: indent + marker.length + 1, firstContent: "", blankItem: true };
+  }
+  if (spaces === 0) return null; // marker must be followed by whitespace
+  if (spaces <= 4) {
+    // rule 1: content indent = indent + W + N
+    return { indent, marker, ordered, num, delim, contentIndent: indent + marker.length + spaces, firstContent: rest, blankItem: false };
+  }
+  // N > 4: rule 3 — one space counts; the rest begins with 4+ spaces (indented code)
+  return { indent, marker, ordered, num, delim, contentIndent: indent + marker.length + 1, firstContent: " ".repeat(spaces - 1) + rest, blankItem: false };
+}
+
+function parseList(lines: string[], opts: Required<ParseOptions>, refs: Map<string, LinkReference>, start: number, end: number): { items: BlockNode; newI: number } {
+  const first = parseMarkerLine(lines[start]!)!;
+  const ordered = first.ordered;
+  const bulletChar = first.marker;
+  const delim = first.delim;
+  const startNum = first.num;
+  const itemRanges: Array<[number, number, boolean]> = [];
+  let i = start + 1; // first marker line already consumed
+  let C = first.contentIndent;
+  let itemStart = start;
+  let sawBlankInside = false; // any blank line inside the current item
+  let curBlankItem = first.blankItem;
+  let sawContent = false; // item has non-blank content
+  let itemOpen = true;
+
+  const endItem = (at: number) => {
+    itemRanges.push([itemStart, at, sawBlankInside]);
+    sawBlankInside = false;
+    itemOpen = false;
+  };
+
   while (i < end) {
-    if (isBlank(lines[i]!)) {
-      if (i + 1 < end) {
-        const nm = lines[i + 1]!.match(/^ {0,3}([-+*]|\d{1,9}[.)])[ \t]/);
-        if (nm) {
-          const nMarker = nm[1]!;
-          const nOrdered = /\d/.test(nMarker);
-          if (nOrdered === ordered && (ordered || nMarker === bulletChar)) {
-            sawBlankBetween = true;
-            i++;
-            continue;
-          }
-        }
-      }
-      break;
-    }
-    const m = lines[i]!.match(/^ {0,3}([-+*]|\d{1,9}[.)])[ \t]/);
-    if (!m) break;
-    // same list type?
-    const mMarker = m[1]!;
-    const mOrdered = /\d/.test(mMarker);
-    if (mOrdered !== ordered) break;
-    if (!ordered && mMarker !== bulletChar) break;
-    itemStarts.push(i);
-    i++;
-    // skip continuation lines (indented or blank within item)
-    while (i < end) {
-      if (isBlank(lines[i]!)) {
-        // blank line could end item or separate items; peek
-        if (i + 1 < end && /^ {0,3}([-+*]|\d{1,9}[.)])\s/.test(lines[i + 1]!)) break;
-        // if next non-blank is indented, continue
-        // collect blank
+    const line = lines[i]!;
+    if (isBlank(line)) {
+      if (curBlankItem && !sawContent) {
+        // a blank-start item can be followed by at most one blank line
+        endItem(i);
         i++;
-        // if eof or next is block start at base, stop
-        if (i >= end) break;
-        if (!isBlank(lines[i]!) && countIndent(lines[i]!) < 2 && !/^ {0,3}([-+*]|\d{1,9}[.)])\s/.test(lines[i]!)) {
-          // end of list
-          break;
-        }
+        break;
+      }
+      // skip blanks; item continues only if content follows at indent >= C,
+      // or a new same-type item starts
+      let j = i;
+      while (j < end && isBlank(lines[j]!)) j++;
+      if (j >= end) { endItem(i); i = end; break; }
+      const next = lines[j]!;
+      const nm = parseMarkerLine(next);
+      if (nm && nm.ordered === ordered && (ordered ? nm.delim === delim : nm.marker === bulletChar) && nm.indent < C) {
+        sawBlankInside = true;
+        endItem(j);
+        itemStart = j; i = j + 1; C = nm.contentIndent; curBlankItem = nm.blankItem; sawContent = false; itemOpen = true;
         continue;
       }
-      if (countIndent(lines[i]!) >= 2) { i++; continue; }
-      if (/^ {0,3}([-+*]|\d{1,9}[.)])\s/.test(lines[i]!)) break;
-      // end
+      if (countIndent(next) >= C) {
+        sawBlankInside = true;
+        i = j;
+        continue;
+      }
+      endItem(i);
+      i = j;
       break;
     }
-  }
-  // Detect blank lines between items -> loose list (already tracked during collection)
-  for (let k = 0; k + 1 < itemStarts.length; k++) {
-    for (let j = itemStarts[k]! + 1; j < itemStarts[k + 1]!; j++) {
-      if (isBlank(lines[j]!)) { sawBlankBetween = true; break; }
+    const nm = parseMarkerLine(line);
+    if (nm && nm.ordered === ordered && (ordered ? nm.delim === delim : nm.marker === bulletChar) && nm.indent < C) {
+      // thematic break takes precedence over a new list item
+      if (isThematicBreak(line)) { endItem(i); break; }
+      endItem(i);
+      itemStart = i; C = nm.contentIndent; curBlankItem = nm.blankItem; sawContent = false; itemOpen = true;
+      i++;
+      continue;
     }
-    if (sawBlankBetween) break;
+    if (nm && nm.indent < C) {
+      // different list type at lower indent: ends this list
+      if (isThematicBreak(line)) { endItem(i); break; }
+      endItem(i);
+      break;
+    }
+    if (isThematicBreak(line)) { endItem(i); break; }
+    if (countIndent(line) >= C) { sawContent = true; i++; continue; }
+    // lazy continuation: only an open paragraph can be continued lazily
+    const prev = lines[i - 1]!;
+    if (!isBlank(prev) && !isBlockStart(prev.trim()) && !isBlockStart(line)) {
+      sawContent = true;
+      i++;
+      continue;
+    }
+    endItem(i);
+    break;
   }
+  if (itemOpen) endItem(i);
 
-  // Now parse each item's lines
-  for (let k = 0; k < itemStarts.length; k++) {
-    const s = itemStarts[k]!;
-    const e = k + 1 < itemStarts.length ? itemStarts[k + 1]! : i;
-    // gather lines for this item
-    const itemLines: string[] = [];
-    // first line: strip marker
-    const firstLine = lines[s]!.replace(/^ {0,3}([-+*]|\d{1,9}[.)])[ \t]{1,4}/, "");
-    itemLines.push(firstLine);
+  // parse each item
+  const items: any[] = [];
+  for (const [s, e, hadBlank] of itemRanges) {
+    const mk = parseMarkerLine(lines[s]!)!;
+    const itemLines: string[] = [mk.firstContent];
+    let hasBlank = hadBlank;
     for (let j = s + 1; j < e; j++) {
-      if (isBlank(lines[j]!)) { itemLines.push(""); continue; }
-      // strip up to 4 spaces indent
-      itemLines.push(lines[j]!.replace(/^ {0,4}/, ""));
+      const l = lines[j]!;
+      if (isBlank(l)) { itemLines.push(""); continue; }
+      const ind = countIndent(l);
+      itemLines.push(ind >= mk.contentIndent
+        ? l.replace(new RegExp(`^ {1,${mk.contentIndent}}`), "")
+        : l.replace(/^[ \t]+/, ""));
     }
-    // trim trailing blank lines (do not count as internal blank)
+    if (itemLines.some(l => l === "")) hasBlank = hasBlank || false; // mid-item blanks tracked during collection
+    // trailing blank content lines do not count
     while (itemLines.length > 1 && itemLines[itemLines.length - 1] === "") itemLines.pop();
-    if (itemLines.some(l => l === "")) hasInternalBlank = true;
     // task list check
     let checked: boolean | null = null;
-    let contentLines = itemLines;
     const taskMatch = (itemLines[0] || "").match(/^\[([ xX])\]\s+(.*)$/);
     if (taskMatch) {
       checked = taskMatch[1]!.toLowerCase() === "x";
@@ -947,8 +1059,9 @@ function parseList(lines: string[], opts: Required<ParseOptions>, refs: Map<stri
     }
     const inner = parseBlockList(itemLines, opts, refs, 0, itemLines.length);
     items.push({ type: "listItem", children: inner.length ? inner : [{ type: "paragraph", children: parseInlines(itemLines.join("\n"), opts, refs) }], checked });
+    if (hasBlank) (items[items.length - 1] as any).loose = true;
   }
-  tight = !(sawBlankBetween || hasInternalBlank);
+  const tight = !items.some(it => (it as any).loose);
   const listNode: BlockNode = {
     type: "list",
     ordered,

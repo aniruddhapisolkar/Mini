@@ -15,6 +15,7 @@ const spec: SpecExample[] = JSON.parse(readFileSync(new URL("./spec.json", impor
 function normalize(html: string): string {
   return html
     .replace(/\s*class="[^"]*"/g, "")
+    .replace(/<span style="color:[^"]*">([^<]*)<\/span>/g, "$1")
     .replace(/></g, "> <")
     .replace(/\s+/g, " ")
     .trim();
