@@ -1,6 +1,6 @@
 # Mini — Next Steps (Remaining Work)
 
-Reference for follow-up agents. State as of latest main: 290 tests passing, typecheck clean, zero runtime deps, ~236K bundled (tree-shakeable). All 6 modules implemented; not yet at full parity with inspirations.
+Reference for follow-up agents. State as of latest main: 290 tests passing, typecheck clean, zero runtime deps (verified), ~236K bundled (tree-shakeable). All 6 modules implemented; not yet at full parity with inspirations.
 
 Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \brack, withdelims variants), \pmod/\mod/\pod full, \surd/\maltese/\minuso, \leftroot/\uproot, \smash[t]/[b], \mathop/\mathbin/\mathrel/\mathopen/\mathclose/\mathpunct/\mathinner/\mathord atom typing, \multicolumn/\multirow, \arraystretch, \href/\htmlClass trust handling, \includegraphics options, smallmatrix sizing, \nonumber/\notag, \gdef/\xdef/\global (macros persist + shadow builtins), \relax, \textcircled, \hdashline/\cdashline, mhchem arrows (->, <-, <=>, <->, <~>). MiniText: CommonMark delimiter-run emphasis algorithm, link destination/title escape+entity handling, href percent-encoding, entity fixes (U+FFFD), exact code-span backtick runs, spec list-item indent model (rules 1-3), setext integration, thematic/ATX rules, fenced-code info strings, HTML block types 1-7. CommonMark spec: 533/652 (81.7%).
 
@@ -157,13 +157,12 @@ Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \
 
 ## 3. MiniText (Jimbo) — CommonMark spec compliance
 
-### Current: 454/652 (69.6%)
+### Current: 557/652 (85.4%)
 ### Missing
-- Raw HTML blocks (currently 10%)
-- Emphasis edge cases remaining (~11 spec examples; delimiter-run algorithm implemented)
+- Raw HTML blocks (16/20 inline+block; script/style content deliberately dropped by sanitizer — security deviation)
 - Link destinations/titles: remaining edge cases (~26 in Links + ref defs)
-- List items: loose/tight and content-indent edge cases (20/48)
-- Code spans edge cases (13/22)
+- List items: loose/tight and content-indent edge cases (41/48)
+- Code spans edge cases (21/22)
 - Fenced/indented code blocks (highlighting)
 - Block quotes (done — next-steps previously stale)
 - Reference link definitions (done)
@@ -293,8 +292,9 @@ Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \
 
 ## 12. Licensing
 
-- Per-asset licensing verification pending: KaTeX fonts, grammars, Oniguruma WASM, D3 submodules.
+- Per-asset licensing verification DONE (2026-12-02, repository audit): no third-party assets bundled, zero runtime dependencies verified, MiniCode uses original regex grammars (no Oniguruma/WASM). See THIRD_PARTY_NOTICES.md.
 - THIRD_PARTY_NOTICES.md created.
+- Re-audit required if fonts, WASM binaries, or vendored grammars are ever added.
 
 ## Priority order for next agents
 

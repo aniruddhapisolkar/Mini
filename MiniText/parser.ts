@@ -181,12 +181,13 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
         i += m2[0].length;
         continue;
       }
-      // raw html tag
-      const htmlMatch = text.slice(i).match(/^<\/?[a-zA-Z][a-zA-Z0-9\-]*(?:\s[^>]*)?>/);
-      if (htmlMatch) {
+      // raw HTML: comment, processing instruction, declaration, CDATA, open/close tag
+      const htmlEnds = [scanHtmlComment(text, i), scanHtmlPI(text, i), scanHtmlDecl(text, i), scanHtmlCDATA(text, i), scanHtmlTag(text, i)];
+      const htmlEnd = Math.max(...htmlEnds);
+      if (htmlEnd !== -1) {
         flushBuf();
-        out.push({ type: "rawHtml", value: htmlMatch[0] });
-        i += htmlMatch[0].length;
+        out.push({ type: "rawHtml", value: text.slice(i, htmlEnd) });
+        i = htmlEnd;
         continue;
       }
     }
@@ -413,8 +414,89 @@ function processEmphasisTokens(tokens: Array<InlineNode | DelimRun>): InlineNode
   return tokens.map(toInline);
 }
 
-function mergeText(nodes: InlineNode[]): InlineNode[] {
-  const out: InlineNode[] = [];
+// ---------- raw HTML scanners (CommonMark 6.10 grammar) ----------
+// Each returns the index just past the construct, or -1 if not present/invalid.
+
+const isHtmlWs = (c: string) => c === " " || c === "\t" || c === "\n";
+
+function scanHtmlTag(text: string, i: number): number {
+  const n = text.length;
+  let j = i;
+  if (text[j] !== "<") return -1;
+  j++;
+  const closing = text[j] === "/";
+  if (closing) j++;
+  if (j >= n || !/[a-zA-Z]/.test(text[j]!)) return -1;
+  // tag name
+  j++;
+  while (j < n && /[a-zA-Z0-9-]/.test(text[j]!)) j++;
+  if (closing) {
+    while (j < n && isHtmlWs(text[j]!)) j++;
+    if (text[j] !== ">") return -1;
+    return j + 1;
+  }
+  // open tag: (ws+ attribute)* ws* (/> | >)
+  while (true) {
+    const wsStart = j;
+    while (j < n && isHtmlWs(text[j]!)) j++;
+    if (j >= n) return -1;
+    if (text[j] === ">") return j + 1;
+    if (text[j] === "/" && text[j + 1] === ">") return j + 2;
+    if (j === wsStart) return -1; // whitespace required before each attribute
+    // attribute name: [a-zA-Z_:][a-zA-Z0-9_.:-]*
+    if (!/[a-zA-Z_:]/.test(text[j]!)) return -1;
+    j++;
+    while (j < n && /[a-zA-Z0-9_.:-]/.test(text[j]!)) j++;
+    // optional = value
+    let m = j;
+    while (m < n && isHtmlWs(text[m]!)) m++;
+    if (text[m] === "=") {
+      m++;
+      while (m < n && isHtmlWs(text[m]!)) m++;
+      if (m >= n) return -1;
+      const q = text[m]!;
+      if (q === '"') {
+        const end = text.indexOf('"', m + 1);
+        if (end === -1) return -1;
+        m = end + 1;
+      } else if (q === "'") {
+        const end = text.indexOf("'", m + 1);
+        if (end === -1) return -1;
+        m = end + 1;
+      } else {
+        // unquoted value: no whitespace, ", ', =, <, >, `
+        while (m < n && !isHtmlWs(text[m]!) && !/["'=<>`]/.test(text[m]!)) m++;
+      }
+      j = m;
+    }
+  }
+}
+
+function scanHtmlComment(text: string, i: number): number {
+  if (!text.startsWith("<!--", i)) return -1;
+  const end = text.indexOf("-->", i + 2);
+  return end === -1 ? -1 : end + 3;
+}
+
+function scanHtmlPI(text: string, i: number): number {
+  if (!text.startsWith("<?", i)) return -1;
+  const end = text.indexOf("?>", i + 2);
+  return end === -1 ? -1 : end + 2;
+}
+
+function scanHtmlDecl(text: string, i: number): number {
+  if (!/^<![A-Za-z]/.test(text.slice(i, i + 3))) return -1;
+  const end = text.indexOf(">", i + 2);
+  return end === -1 ? -1 : end + 1;
+}
+
+function scanHtmlCDATA(text: string, i: number): number {
+  if (!text.startsWith("<![CDATA[", i)) return -1;
+  const end = text.indexOf("]]>", i + 9);
+  return end === -1 ? -1 : end + 3;
+}
+
+function mergeText(nodes: InlineNode[]): InlineNode[] {  const out: InlineNode[] = [];
   for (const n of nodes) {
     const last = out[out.length - 1];
     if (n.type === "text" && last && last.type === "text") {
@@ -907,8 +989,10 @@ function htmlBlockType(line: string): number {
   if (/^ {0,3}<(script|pre|style|textarea)(?:[ \t]|>|$)/i.test(line)) return 1;
   const m = line.match(/^ {0,3}<\/?([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>]|$)/);
   if (m && HTML_BLOCK_TAGS.has(m[1]!.toLowerCase())) return 6;
-  // type 7: a complete tag alone on the line
-  if (/^ {0,3}<\/?[a-zA-Z][a-zA-Z0-9-]*(?:[ \t]+[^<>]*?)?\/?>(?:[ \t]*)$/.test(line)) return 7;
+  // type 7: a complete open/close tag alone on the line (with optional trailing whitespace)
+  const indent = /^ {0,3}/.exec(line)![0].length;
+  const tagEnd = scanHtmlTag(line, indent);
+  if (tagEnd !== -1 && line.slice(tagEnd).trim() === "") return 7;
   return 0;
 }
 

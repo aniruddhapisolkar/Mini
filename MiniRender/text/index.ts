@@ -112,52 +112,53 @@ const DEFAULT_ALLOWED_ATTRS: Record<string, string[]> = {
   ol: ["start", "type"],
 };
 
-export function sanitizeHtml(input: string, options: SanitizeOptions = {}): string {
-  const allowedTags = new Set(options.allowedTags ?? DEFAULT_ALLOWED_TAGS);
-  const allowedAttrs = options.allowedAttrs ?? DEFAULT_ALLOWED_ATTRS;
-  const dropContent = options.dropContent ?? false;
-
-  // Disallowed tags whose content should be dropped
+export function sanitizeHtml(input: string, _options: SanitizeOptions = {}): string {
+  // Raw HTML in Markdown is passed through verbatim (CommonMark semantics),
+  // with dangerous constructs scrubbed: drop-tags and their content, event
+  // handler attributes, and unsafe URL schemes. Attribute values are kept
+  // as authored (entity references stay intact; only quotes are escaped
+  // when the attribute is re-quoted).
   const dropTags = new Set(["script", "style", "iframe", "object", "embed", "form", "input", "textarea", "select", "button"]);
+  const urlAttrs = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc"]);
+  const unsafeUrl = /^\s*(?:javascript|vbscript|data\s*:\s*text\/html)/i;
 
-  // We do a regex-based sanitizer (sufficient for Phase 1; full DOMPurify-level later).
-  // Strategy: parse tags, filter allowed, sanitize attributes, escape disallowed.
+  // find dangerous attributes to remove from a tag string
+  const scrubAttrs = (tag: string): string => {
+    let out = tag;
+    // event handlers and other unsafe attribute names
+    out = out.replace(/\s(?:on[a-zA-Z]+|srcdoc|formaction)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, "");
+    // unsafe URL schemes
+    out = out.replace(/(\s(?:href|src|action|xlink:href)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]*)/gi, (mm, name, val) => {
+      const inner = val.startsWith('"') || val.startsWith("'") ? val.slice(1, -1) : val;
+      if (unsafeUrl.test(inner)) return "";
+      return mm;
+    });
+    // style with dangerous content
+    out = out.replace(/\sstyle\s*=\s*("[^"]*"|'[^']*')/gi, (mm, val) => {
+      const inner = val.slice(1, -1);
+      if (/expression|javascript|url\s*\(/i.test(inner)) return "";
+      return mm;
+    });
+    return out;
+  };
 
   let result = "";
   let i = 0;
-  const tagRegex = /<\/?([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-
-  // We'll process by finding all tags
-  const tokens: Array<{ type: "text" | "tag"; value: string; tag?: string; closing?: boolean }> = [];
-  let m: RegExpExecArray | null;
   const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/g;
   let pos = 0;
+  let m: RegExpExecArray | null;
+  let dropDepth = 0;
   while ((m = re.exec(input)) !== null) {
     if (m.index > pos) {
-      tokens.push({ type: "text", value: input.slice(pos, m.index) });
+      const text = input.slice(pos, m.index);
+      if (dropDepth === 0) result += text;
     }
     const full = m[0];
     const tagName = (m[1] ?? "").toLowerCase();
     const closing = full.startsWith("</");
-    tokens.push({ type: "tag", value: full, tag: tagName, closing });
     pos = m.index + full.length;
-  }
-  if (pos < input.length) {
-    tokens.push({ type: "text", value: input.slice(pos) });
-  }
-
-  // Track drop depth
-  let dropDepth = 0;
-  for (const tok of tokens) {
-    if (tok.type === "text") {
-      if (dropDepth === 0) result += tok.value;
-      continue;
-    }
-    const tag = tok.tag ?? "";
-    if (dropTags.has(tag)) {
-      if (tok.closing) {
+    if (dropTags.has(tagName)) {
+      if (closing) {
         if (dropDepth > 0) dropDepth--;
       } else {
         dropDepth++;
@@ -165,65 +166,12 @@ export function sanitizeHtml(input: string, options: SanitizeOptions = {}): stri
       continue;
     }
     if (dropDepth > 0) continue;
-
-    if (!allowedTags.has(tag)) {
-      // Keep inner text (already added as text tokens); skip tag
-      continue;
-    }
-
-    if (tok.closing) {
-      result += `</${tag}>`;
-      continue;
-    }
-
-    // Sanitize attributes
-    const attrMatch = tok.value.match(/<\w+\s*([^>]*)>/);
-    const attrStr = attrMatch ? (attrMatch[1] ?? "") : "";
-    const attrs = sanitizeAttributes(tag, attrStr, allowedAttrs);
-    const selfClosing = tok.value.endsWith("/>") || ["br", "hr", "img", "col", "input"].includes(tag);
-    result += `<${tag}${attrs ? " " + attrs : ""}${selfClosing ? " /" : ""}>`;
+    result += closing ? full : scrubAttrs(full);
   }
-
+  if (pos < input.length && dropDepth === 0) {
+    result += input.slice(pos);
+  }
   return result;
-}
-
-function sanitizeAttributes(tag: string, attrStr: string, allowedAttrs: Record<string, string[]>): string {
-  const tagAllowed = allowedAttrs[tag] ?? [];
-  const globalAllowed = allowedAttrs["*"] ?? [];
-  const allAllowed = new Set([...tagAllowed, ...globalAllowed]);
-
-  const attrRegex = /(\w[\w-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
-  const parts: string[] = [];
-  let am: RegExpExecArray | null;
-  while ((am = attrRegex.exec(attrStr)) !== null) {
-    const name = (am[1] ?? "").toLowerCase();
-    if (!allAllowed.has(name)) continue;
-    const value = am[2] ?? am[3] ?? am[4] ?? "";
-
-    // Filter unsafe URLs
-    if (name === "href" || name === "src") {
-      const trimmed = value.trim().toLowerCase();
-      if (trimmed.startsWith("javascript:") || trimmed.startsWith("data:text/html") || trimmed.startsWith("vbscript:")) {
-        continue;
-      }
-    }
-
-    // Filter style for dangerous content
-    if (name === "style") {
-      if (/expression|javascript|url\s*\(/i.test(value)) continue;
-    }
-
-    if (value === "" && !am[0].includes("=")) {
-      parts.push(name);
-    } else {
-      parts.push(`${name}="${TextProcessor.escapeHtml(value)}"`);
-    }
-  }
-
-  // Force safe target/rel for links
-  // (handled by caller if needed)
-
-  return parts.join(" ");
 }
 
 // ---- Typography ----

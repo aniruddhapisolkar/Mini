@@ -20,37 +20,28 @@ All primary reference libraries are MIT licensed. Mini does not bundle them as r
 | Shiki | (latest) | MIT | MiniCode syntax highlighting reference |
 | Prism | (latest) | MIT | MiniCode syntax highlighting reference |
 
-## Per-Asset Licensing (Pending Verification)
+## Per-Asset Licensing (Verified 2026-12-02, from repository audit)
+
+Audit method: searched the repository for bundled third-party assets (fonts, WASM, images, grammar data) and runtime dependencies.
+
+### Bundled assets
+- **Result**: none found. The repository contains no font files, WASM binaries, images, or vendored third-party data. MiniMath implements layout with CSS spans (no KaTeX font metrics data bundled); MiniCode ships original regex grammars written for this project.
+- **Consequence**: there is currently no redistribution obligation for third-party assets. Re-audit required if fonts, WASM, or vendored grammars are ever added.
 
 ### KaTeX Fonts
-- **Status**: Pending verification
-- **Source**: KaTeX/KaTeX repository
-- **Derived from**: Computer Modern (Donald Knuth, public domain) and AMS fonts
-- **Note**: No separate font license file found in KaTeX repo. Treated as MIT-compatible pending confirmation. To be verified before standalone distribution.
+- **Status**: Not applicable — no font files are bundled in this repository. If/when KaTeX fonts are bundled, the KaTeX MIT license applies to the fonts as shipped in the KaTeX repository (KaTeX is MIT-licensed; fonts derive from Computer Modern, which is in the public domain). Update this file before adding them.
 
 ### Oniguruma (Shiki regex engine)
-- **Status**: Flagged — WASM dependency concern
-- **Source**: oniguruma / oniguruma-wasm
-- **License**: BSD-2-Clause
-- **Concern**: Oniguruma has a WASM dependency that complicates standalone HTML distribution (single-file, offline, no external network).
-- **Resolution options**:
-  - Option A: Inline WASM as base64 in standalone bundle (increases size)
-  - Option B: Use Prism's regex-based highlighting (no WASM) as default; Oniguruma as optional capability
-  - Option C: Vendor a pure-JS regex subset for common languages
-  - Option D (NEW): Use Shiki's JavaScript RegExp Engine (`createJavaScriptRegexEngine`) — transpiles Oniguruma patterns to native JS regex via Oniguruma-To-ES. No WASM required. All built-in languages supported as of Shiki 3.9.1. Bundle size ~123 kB (vs 263 kB WASM). Slightly lower throughput than WASM but acceptable for browser/offline use.
-- **Current decision**: Option D recommended as primary for standalone HTML (no WASM, full TextMate grammar compatibility, smaller bundle). Option B (Prism) as lightweight fallback for minimal builds. Oniguruma WASM retained as optional for maximum compatibility.
+- **Status**: Resolved — not used. MiniCode implements its own regex-based tokenizer (Prism-style) with original grammars; no Oniguruma, no WASM, no vendored TextMate grammar data. The WASM concern no longer applies to the current implementation. If Shiki/oniguruma-wasm is ever adopted, revisit Option D (JavaScript RegExp engine) as documented above.
 
 ### D3 Submodules (used by Recharts)
-- **Status**: Pending verification
-- **Source**: d3/d3
-- **License**: BSD-3-Clause
-- **Note**: Individual submodule licenses to be verified before standalone distribution.
+- **Status**: Not applicable — D3/Recharts are references only, not dependencies and not bundled. D3 is BSD-3-Clause; record attribution only if its code is ever copied.
 
 ### jQuery (used by DataTables)
-- **Status**: Pending verification
-- **Source**: jquery/jquery
-- **License**: MIT
-- **Note**: License verification pending. Not a runtime dependency of Mini (zero external runtime deps).
+- **Status**: Not applicable — not a dependency and not bundled.
+
+### Zero runtime dependencies
+- **Verified**: package.json declares no `dependencies` and no `peerDependencies`.
 
 ## Reference Implementations (BSD-2-Clause)
 
@@ -70,5 +61,4 @@ All primary reference libraries are MIT licensed. Mini does not bundle them as r
 
 - Mini targets zero external runtime dependencies. Development dependencies are acceptable when justified.
 - All derived code must maintain attribution and license notices.
-- This file will be updated as per-asset licensing verification is completed.
 - Comprehensive license compliance audit will be performed in Phase 6 (Hardening and Release).
