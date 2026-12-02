@@ -33,22 +33,29 @@ export function buildHTML(expr: Expression, options: BuildOptions = {}): string 
 
 function renderNode(node: any, opts: BuildOptions, display: boolean): string {
   if (!node) return "";
+  const renderBody = (b: unknown): string =>
+    Array.isArray(b) ? (b as Expression).map(n => renderNode(n, opts, display)).join("") : "";
   switch (node.type) {
     case "ord": case "mathord": case "text": {
+      if (Array.isArray(node.body)) {
+        const cls = node.type === "text" ? "mord text" : "mord";
+        return `<span class="${cls}">${renderBody(node.body)}</span>`;
+      }
       const txt = escapeHtml(String(node.text ?? ""));
       const cls = node.type === "text" ? "mord text" : "mord";
       return `<span class="${cls}">${txt}</span>`;
     }
     case "operator": {
       const big = node.big ? "op" : "mop";
+      if (Array.isArray(node.body)) return `<span class="${big}">${renderBody(node.body)}</span>`;
       const txt = escapeHtml(String(node.text ?? node.name ?? ""));
       return `<span class="${big}">${txt}</span>`;
     }
-    case "bin": return `<span class="mbin">${escapeHtml(node.text)}</span>`;
-    case "rel": return `<span class="mrel">${escapeHtml(node.text)}</span>`;
+    case "bin": return `<span class="mbin">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text)}</span>`;
+    case "rel": return `<span class="mrel">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text)}</span>`;
     case "open": case "close": case "punct": case "inner": {
       const cls = node.type === "open" ? "mopen" : node.type === "close" ? "mclose" : node.type === "punct" ? "mpunct" : "minner";
-      return `<span class="${cls}">${escapeHtml(node.text ?? "")}</span>`;
+      return `<span class="${cls}">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text ?? "")}</span>`;
     }
     case "genfrac": {
       const num = (node.numerator as Expression).map(n => renderNode(n, opts, display)).join("");
@@ -66,7 +73,12 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
     case "sqrt": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
       const idx = node.index ? (node.index as Expression).map(n => renderNode(n, opts, display)).join("") : "";
-      return `<span class="msqrt"><span class="sqrt-sign">√</span>${idx ? `<span class="sqrt-index">${idx}</span>` : ""}<span class="sqrt-body">${body}</span></span>`;
+      // \leftroot / \uproot shifts (amounts are in mu; 1 mu = 1/18 em)
+      let idxStyle = "";
+      if (idx && node.leftroot !== undefined) idxStyle += `margin-left:${-(node.leftroot as number) / 18}em;`;
+      if (idx && node.uproot !== undefined) idxStyle += `vertical-align:${(node.uproot as number) / 18}em;`;
+      const idxSpan = idx ? `<span class="sqrt-index"${idxStyle ? ` style="${idxStyle}"` : ""}>${idx}</span>` : "";
+      return `<span class="msqrt"><span class="sqrt-sign">√</span>${idxSpan}<span class="sqrt-body">${body}</span></span>`;
     }
     case "supsub": {
       const base = node.base ? renderNode(node.base, opts, display) : "";
@@ -149,10 +161,23 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       return `<span class="rule" style="display:inline-block;width:${node.width}em;height:${node.height}em;vertical-align:${node.shift ?? 0}em;background:currentColor"></span>`;
     }
     case "cr": return `<br/>`;
+    case "multicolumn": {
+      const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
+      return `<span class="mord multicolumn" data-cols="${Number(node.span) || 1}">${body}</span>`;
+    }
+    case "multirow": {
+      const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
+      return `<span class="mord multirow" data-rows="${Number(node.rows) || 1}">${body}</span>`;
+    }
     case "includegraphics": {
       const src = escapeHtml(node.src ?? "");
-      const opts = node.opts ?? "";
-      return `<img src="${src}" alt="" class="minicgraphics" data-opts="${escapeHtml(opts)}" style="max-width:100%" />`;
+      const imgOpts: Record<string, string> = node.imgOpts ?? {};
+      let style = "max-width:100%";
+      if (imgOpts.width) style += `;width:${escapeHtml(imgOpts.width)}`;
+      if (imgOpts.height) style += `;height:${escapeHtml(imgOpts.height)}`;
+      else if (imgOpts.totalheight) style += `;height:${escapeHtml(imgOpts.totalheight)}`;
+      const alt = imgOpts.alt ? ` alt="${escapeHtml(imgOpts.alt)}"` : "";
+      return `<img src="${src}"${alt} class="minicgraphics" data-opts="${escapeHtml(node.opts ?? "")}" style="${style}" />`;
     }
     case "reflectbox": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
@@ -186,7 +211,10 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       const rows = (node.body as Expression[]).map(row => {
         const cells = (Array.isArray(row) ? row : [row]).map((cell, ci) => {
           const c = Array.isArray((cell as any).body) ? (cell as any).body : [cell];
-          const alignChar = (node.colAlign && node.colAlign[ci]) ? String(node.colAlign[ci]) : "c";
+          let alignChar = (node.colAlign && node.colAlign[ci]) ? String(node.colAlign[ci]) : "c";
+          // \multicolumn overrides the column alignment
+          const mc = (c as any[]).find(n => n && n.type === "multicolumn");
+          if (mc && mc.align) alignChar = String(mc.align[0] ?? alignChar);
           const ta = alignChar === "l" ? "left" : alignChar === "r" ? "right" : "center";
           return `<span class="cell" style="text-align:${ta}">${c.map((n: any) => renderNode(n, opts, display)).join("")}</span>`;
         }).join(`<span class="align-sep"></span>`);
@@ -194,8 +222,11 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       }).join(`<br/>`);
       const left = node.leftDelim ? `<span class="mopen">${escapeHtml(node.leftDelim)}</span>` : "";
       const right = node.rightDelim ? `<span class="mclose">${escapeHtml(node.rightDelim)}</span>` : "";
+      let tbodyStyle = "";
+      if (node.arraystretch && node.arraystretch !== 1) tbodyStyle = ` style="line-height:${(1.2 * node.arraystretch).toFixed(3)}"`;
       const cls = node.type === "cases" ? "mcases" : node.type === "matrix" ? "mmatrix" : "marray";
-      return `<span class="${cls}">${left}<span class="tbody">${rows}</span>${right}</span>`;
+      const sizeCls = node.envName === "smallmatrix" ? ` style="font-size:0.85em;vertical-align:middle"` : "";
+      return `<span class="${cls}">${left}<span class="tbody"${node.envName === "smallmatrix" ? sizeCls : tbodyStyle}>${rows}</span>${right}</span>`;
     }
     case "leftright": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
@@ -236,6 +267,11 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
     }
     case "vcenter": case "smash": case "hbox": {
       const body = Array.isArray(node.body) ? (node.body as Expression).map(n => renderNode(n, opts, display)).join("") : renderNode(node.body, opts, display);
+      if (node.type === "smash" && node.part) {
+        // \smash[t]: zero height; \smash[b]: zero depth (approximated via CSS)
+        const style = node.part === "t" ? "display:inline-block;height:0" : "display:inline-block;height:0;vertical-align:bottom";
+        return `<span class="msmash msmash-${node.part}" style="${style}">${body}</span>`;
+      }
       return `<span class="${node.type}">${body}</span>`;
     }
     case "group": {

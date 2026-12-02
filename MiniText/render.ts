@@ -111,6 +111,18 @@ function renderInlines(nodes: InlineNode[], typo: boolean): string {
   return nodes.map(n => renderInline(n, typo)).join("");
 }
 
+// Percent-encode URLs as CommonMark renderers do: escape whitespace, quotes,
+// angle brackets, backslash, backtick, braces, pipe, caret; UTF-8 for the rest.
+function encodeHref(url: string): string {
+  let out = "";
+  for (const ch of url) {
+    const cp = ch.codePointAt(0)!;
+    if (cp < 0x80 && !/[\t\n" <>`{}|^\\]/.test(ch)) { out += ch; continue; }
+    out += encodeURIComponent(ch);
+  }
+  return out;
+}
+
 function renderInline(n: InlineNode, typo: boolean): string {
   switch (n.type) {
     case "text":
@@ -128,13 +140,13 @@ function renderInline(n: InlineNode, typo: boolean): string {
     case "strikethrough":
       return `<del>${renderInlines(n.children, typo)}</del>`;
     case "link":
-      return `<a href="${escapeHtml(n.href)}"${n.title ? ` title="${escapeHtml(n.title)}"` : ""}>${renderInlines(n.children, typo)}</a>`;
+      return `<a href="${escapeHtml(encodeHref(n.href))}"${n.title ? ` title="${escapeHtml(n.title)}"` : ""}>${renderInlines(n.children, typo)}</a>`;
     case "image":
-      return `<img src="${escapeHtml(n.src)}" alt="${escapeHtml(n.alt)}"${n.title ? ` title="${escapeHtml(n.title)}"` : ""} />`;
+      return `<img src="${escapeHtml(encodeHref(n.src))}" alt="${escapeHtml(n.alt)}"${n.title ? ` title="${escapeHtml(n.title)}"` : ""} />`;
     case "autolink": {
       const display = n.isEmail ? n.href.replace(/^mailto:/, "") : n.href;
       const href = n.isEmail ? `mailto:${display}` : n.href;
-      return `<a href="${escapeHtml(href)}">${escapeHtml(display)}</a>`;
+      return `<a href="${escapeHtml(encodeHref(href))}">${escapeHtml(display)}</a>`;
     }
     case "rawHtml":
       return sanitizeHtml(n.value);

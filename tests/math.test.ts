@@ -62,3 +62,108 @@ describe("MiniMath parse/renderToHTML", () => {
     expect(out).toContain("katex");
   });
 });
+
+describe("MiniMath new functionality (gap fill)", () => {
+  it("infix fractions: \\choose produces binomial delimiters", () => {
+    const out = renderToHTML("n \\choose k");
+    expect(out).toContain("mfrac");
+    expect(out).toContain('class="mopen">(<');
+    expect(out).toContain('class="mclose">)<');
+  });
+  it("infix fractions: \\atop has no bar line", () => {
+    const out = renderToHTML("a \\atop b");
+    expect(out).toContain("mfrac");
+    expect(out).not.toContain("frac-line");
+  });
+  it("infix fractions: \\over groups everything to the left", () => {
+    const out = renderToHTML("a+b \\over c");
+    expect(out).toContain("frac-line");
+    const numStart = out.indexOf('class="frac-num"');
+    const denStart = out.indexOf('class="frac-den"');
+    const num = out.slice(numStart, denStart);
+    expect(num).toContain(">a<");
+    expect(num).not.toContain(">c<");
+    expect(out.slice(denStart)).toContain(">c<");
+  });
+  it("\\above accepts a rule thickness", () => {
+    const r = parseLatex("a \\above 2pt b");
+    expect(r.error).toBeUndefined();
+    const node = r.expr![0] as any;
+    expect(node.type).toBe("genfrac");
+    expect(node.ruleThickness).toBe(2);
+  });
+  it("\\brace and \\brack", () => {
+    expect(renderToHTML("n \\brace k")).toContain("{");
+    expect(renderToHTML("n \\brack k")).toContain("[");
+  });
+  it("\\overwithdelims", () => {
+    const out = renderToHTML("a \\overwithdelims [ ] b");
+    expect(out).toContain("[");
+    expect(out).toContain("]");
+  });
+  it("\\pmod closes the paren", () => {
+    const out = renderToHTML("x \\pmod{n}");
+    expect(out).toContain("(mod");
+    expect(out).toContain(")");
+  });
+  it("\\pod wraps in parens", () => {
+    const out = renderToHTML("f(x) \\pod{n}");
+    expect(out).toContain(")");
+  });
+  it("\\surd, \\maltese render symbols", () => {
+    expect(renderToHTML("\\surd")).toContain("√");
+    expect(renderToHTML("\\maltese")).toContain("✠");
+    expect(renderToHTML("\\minuso")).toContain("⊖");
+  });
+  it("\\smash[t] and \\smash[b] are recorded", () => {
+    expect(renderToHTML("\\smash[t]{x}")).toContain("msmash-t");
+    expect(renderToHTML("\\smash[b]{x}")).toContain("msmash-b");
+  });
+  it("\\mathrel changes the atom type", () => {
+    const out = renderToHTML("a \\mathrel{+} b");
+    expect(out).toContain('class="mrel"');
+  });
+  it("\\leftroot and \\uproot shift the root index", () => {
+    const out = renderToHTML("\\uproot{2}\\leftroot{-1}\\sqrt[3]{x}");
+    expect(out).toContain("sqrt-index");
+    expect(out).toContain("margin-left:0.05");
+    expect(out).toContain("vertical-align:0.11");
+  });
+  it("\\multicolumn and \\multirow parse inside arrays", () => {
+    const out = renderToHTML("\\begin{array}{cc}\\multicolumn{2}{c}{x}\\\\ a&b\\end{array}");
+    expect(out).toContain("multicolumn");
+    expect(out).toContain('data-cols="2"');
+    const out2 = renderToHTML("\\begin{array}{cc}\\multirow{2}{*}{x}&a\\\\ &b\\end{array}");
+    expect(out2).toContain("multirow");
+    expect(out2).toContain('data-rows="2"');
+  });
+  it("\\arraystretch affects row spacing", () => {
+    const out = renderToHTML("\\renewcommand{\\arraystretch}{1.5}\\begin{matrix}a&b\\\\c&d\\end{matrix}");
+    expect(out).toContain("line-height:1.8");
+  });
+  it("\\nonumber and \\notag are silent no-ops", () => {
+    const stripLatex = (s: string) => s.replace(/ data-latex="[^"]*"/, "");
+    expect(stripLatex(renderToHTML("x \\nonumber"))).not.toContain("nonumber");
+    expect(stripLatex(renderToHTML("x \\notag"))).not.toContain("notag");
+  });
+  it("\\href renders a link only with trust", () => {
+    expect(renderToHTML("\\href{https://x.com}{link}")).not.toContain("<a href=");
+    expect(renderToHTML("\\href{https://x.com}{link}", { trust: true })).toContain('<a href="https://x.com"');
+    expect(renderToHTML("\\href{https://x.com}{link}", { trust: (c) => !!c.url?.startsWith("https:") })).toContain('<a href="https://x.com"');
+    expect(renderToHTML("\\href{javascript:alert(1)}{link}", { trust: (c) => !!c.url?.startsWith("https:") })).not.toContain("<a href=");
+  });
+  it("\\htmlClass requires trust", () => {
+    expect(renderToHTML("\\htmlClass{c}{x}")).not.toContain('class="c"');
+    expect(renderToHTML("\\htmlClass{c}{x}", { trust: true })).toContain('class="c"');
+  });
+  it("\\includegraphics parses width/height/alt with trust", () => {
+    const out = renderToHTML("\\includegraphics[width=3em,height=2em,alt=pic]{f.png}", { trust: true });
+    expect(out).toContain("width:3em");
+    expect(out).toContain("height:2em");
+    expect(out).toContain('alt="pic"');
+    expect(renderToHTML("\\includegraphics[width=3em]{f.png}")).not.toContain("<img");
+  });
+  it("infix fractions render in MathML", () => {
+    expect(renderToMathML("n \\choose k")).toContain("mfrac");
+  });
+});

@@ -84,7 +84,9 @@ function decodeEntity(s: string): string {
     const hex = s.startsWith("&#x") || s.startsWith("&#X");
     const num = hex ? parseInt(s.slice(3), 16) : parseInt(s.slice(2), 10);
     if (isNaN(num)) return s;
-    try { return String.fromCodePoint(num); } catch { return s; }
+    // Per spec: 0 and out-of-range code points become U+FFFD
+    if (num === 0 || num > 0x10FFFF) return "\uFFFD";
+    try { return String.fromCodePoint(num); } catch { return "\uFFFD"; }
   }
   const name = s.slice(1, -1);
   if (Object.prototype.hasOwnProperty.call(HTML5_ENTITIES, name)) return HTML5_ENTITIES[name]!;
@@ -94,15 +96,15 @@ function decodeEntity(s: string): string {
 
 // Inline parser: returns list of InlineNode
 export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAULT_OPTS, refs: Map<string, LinkReference> = new Map()): InlineNode[] {
-  const out: InlineNode[] = [];
+  const out: Array<InlineNode | DelimRun> = [];
   let i = 0;
   const n = text.length;
   let buf = "";
 
   const flushBuf = () => {
     if (buf.length > 0) {
-      // decode entities in text
-      out.push({ type: "text", value: decodeEntities(buf) });
+      // entities are decoded at scan time; buf holds literals and escaped chars only
+      out.push({ type: "text", value: buf });
       buf = "";
     }
   };
@@ -240,43 +242,30 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
       if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
     }
 
-    // emphasis * or _
+    // emphasis / strong: collect delimiter runs; matched after the scan
     if (ch === "*" || ch === "_") {
-      // determine run length
       let runLen = 0;
       while (i + runLen < n && text[i + runLen] === ch) runLen++;
-      // flanking checks
       const prev = i > 0 ? text[i - 1]! : "";
       const next = i + runLen < n ? text[i + runLen]! : "";
-      const isWhitespace = (c: string) => c === "" || /\\s/.test(c);
-      const isPunct = (c: string) => c !== "" && !/\\s/.test(c) && !/[A-Za-z0-9]/.test(c);
-      const leftFlanking = !isWhitespace(next) && (isPunct(next) === false || isWhitespace(prev) || isPunct(prev));
-      // for _ : opening requires preceded by whitespace/punctuation/start (not word char)
-      const canOpen = ch === "*"
-        ? leftFlanking
-        : leftFlanking && (prev === "" || isWhitespace(prev) || isPunct(prev));
-      if (!canOpen) {
-        // not an opener; fall through (treat as text)
-        buf += ch;
-        i++;
+      const leftFlanking = !isWsChar(next) && (!isPunctChar(next) || isWsChar(prev) || isPunctChar(prev));
+      const rightFlanking = !isWsChar(prev) && (!isPunctChar(prev) || isWsChar(next) || isPunctChar(next));
+      let canOpen = leftFlanking && (ch === "*" || !rightFlanking || isPunctChar(prev));
+      let canClose = rightFlanking && (ch === "*" || !leftFlanking || isPunctChar(next));
+      if (ch === "_" && leftFlanking && rightFlanking) {
+        // intraword underscores can neither open nor close
+        canOpen = false;
+        canClose = false;
+      }
+      if (canOpen || canClose) {
+        flushBuf();
+        out.push({ __delim: true, ch, count: runLen, canOpen, canClose });
+        i += runLen;
         continue;
       }
-      // try triple (strong+emphasis) first
-      if (runLen >= 3) {
-        const delim = ch.repeat(3);
-        const res = parseDelimited(text, i, delim, (inner) => ({ type: "strong", children: [ { type: "emphasis", children: parseInlines(inner, opts, refs) } ] }));
-        if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
-      }
-      // try strong (** or __) then emphasis
-      if (runLen >= 2) {
-        const delim = ch.repeat(2);
-        const res = parseDelimited(text, i, delim, (inner) => ({ type: "strong", children: parseInlines(inner, opts, refs) }));
-        if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
-      }
-      if (runLen >= 1) {
-        const res = parseDelimited(text, i, ch, (inner) => ({ type: "emphasis", children: parseInlines(inner, opts, refs) }));
-        if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
-      }
+      buf += ch.repeat(runLen);
+      i += runLen;
+      continue;
     }
 
     // hard line break: two trailing spaces or backslash at end
@@ -339,8 +328,84 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
   }
 
   flushBuf();
+  // match emphasis delimiter runs (CommonMark algorithm)
+  const nodes = processEmphasisTokens(out as Array<InlineNode | DelimRun>);
   // merge adjacent text nodes
-  return mergeText(out);
+  return mergeText(nodes);
+}
+
+// A run of * or _ collected during the scan, matched by processEmphasisTokens.
+interface DelimRun {
+  __delim: true;
+  ch: string;
+  count: number;
+  canOpen: boolean;
+  canClose: boolean;
+}
+
+const isWsChar = (c: string) => c === "" || /\s/.test(c);
+const isPunctChar = (c: string) => c !== "" && !/\s/.test(c) && !/[A-Za-z0-9]/.test(c);
+
+function isDelimRun(t: InlineNode | DelimRun): t is DelimRun {
+  return (t as DelimRun).__delim === true;
+}
+
+function toInline(t: InlineNode | DelimRun): InlineNode {
+  return isDelimRun(t) ? { type: "text", value: t.ch.repeat(t.count) } : t;
+}
+
+// CommonMark emphasis matching (delimiter stack, per the spec's algorithm)
+function processEmphasisTokens(tokens: Array<InlineNode | DelimRun>): InlineNode[] {
+  const openersBottom = new Map<string, number>();
+  let i = 0;
+  while (i < tokens.length) {
+    const closer = tokens[i]!;
+    if (!isDelimRun(closer) || !closer.canClose) { i++; continue; }
+    // find nearest compatible opener at or after the bottom for this closer
+    const key = closer.ch + ":" + (closer.count % 3) + ":" + (closer.canOpen ? 1 : 0);
+    const bottom = openersBottom.get(key) ?? 0;
+    let openerIdx = -1;
+    for (let j = i - 1; j >= bottom; j--) {
+      const opener = tokens[j]!;
+      if (!isDelimRun(opener) || opener.ch !== closer.ch || !opener.canOpen) continue;
+      // multiple-of-3 rule
+      const incompatible = (opener.count + closer.count) % 3 === 0 &&
+        !(opener.count % 3 === 0 && closer.count % 3 === 0);
+      if (!incompatible) { openerIdx = j; break; }
+    }
+    if (openerIdx === -1) {
+      openersBottom.set(key, i - 1);
+      if (!closer.canOpen) {
+        // cannot open either: literal text
+        tokens.splice(i, 1, { type: "text", value: closer.ch.repeat(closer.count) });
+      }
+      i++;
+      continue;
+    }
+    const opener = tokens[openerIdx] as DelimRun;
+    const inner = tokens.splice(openerIdx + 1, i - openerIdx - 1).map(toInline);
+    const take = Math.min(2, opener.count, closer.count);
+    const node: InlineNode = take === 2
+      ? { type: "strong", children: inner }
+      : { type: "emphasis", children: inner };
+    tokens.splice(openerIdx + 1, 0, node);
+    opener.count -= take;
+    closer.count -= take;
+    if (closer.count === 0) {
+      const ci = tokens.indexOf(closer);
+      tokens.splice(ci, 1);
+      i = openerIdx + 1;
+    } else {
+      i = openerIdx + 2;
+    }
+    if (opener.count === 0) {
+      const oi = tokens.indexOf(opener);
+      tokens.splice(oi, 1);
+      i = oi;
+    }
+  }
+  // unmatched delimiter runs become literal text
+  return tokens.map(toInline);
 }
 
 function mergeText(nodes: InlineNode[]): InlineNode[] {
@@ -429,7 +494,9 @@ function parseLinkOrImage(
     if (!paren) return null;
     const content = text.slice(after + 1, paren.close).trim();
     // split url and title
-    const { url, title } = parseLinkDestination(content);
+    const dest = parseLinkDestination(content);
+    if (!dest) return null;
+    const { url, title } = dest;
     const children = parseInlines(label, DEFAULT_OPTS, refs);
     const node: InlineNode = isImage
       ? (title !== undefined ? { type: "image", src: url, alt: label, title } : { type: "image", src: url, alt: label })
@@ -499,28 +566,66 @@ function matchBalancedParen(text: string, start: number): { close: number } | nu
   return null;
 }
 
-function parseLinkDestination(content: string): { url: string; title?: string } {
+function parseLinkDestination(content: string): { url: string; title?: string } | null {
   content = content.trim();
-  // title in quotes or parens
   let url = content;
   let title: string | undefined;
   // handle angle-bracketed url
   if (content.startsWith("<")) {
     const end = content.indexOf(">");
-    if (end !== -1) {
-      url = content.slice(1, end);
-      const rest = content.slice(end + 1).trim();
-      if (rest) title = stripQuotes(rest);
-      return title !== undefined ? { url, title } : { url };
+    if (end === -1) return null;
+    url = unescapeAndDecode(content.slice(1, end));
+    const rest = content.slice(end + 1).trim();
+    if (rest) {
+      const t = extractTitle(rest);
+      if (t === null) return null;
+      title = t;
     }
+    return title !== undefined ? { url, title } : { url };
   }
   // split by whitespace for title
   const m = content.match(/^(\S+)(?:\s+(.+))?$/);
   if (m) {
-    url = m[1]!;
-    if (m[2]!) title = stripQuotes(m[2]!.trim());
+    url = unescapeAndDecode(m[1]!);
+    if (m[2]) {
+      const t = extractTitle(m[2]!.trim());
+      if (t === null) return null;
+      title = t;
+    }
   }
   return title !== undefined ? { url, title } : { url };
+}
+
+// title must begin with a literal quote/paren and end with the matching char
+function extractTitle(rest: string): string | null {
+  const first = rest[0]!;
+  if ((first === '"' || first === "'" || first === "(") && rest.length >= 2) {
+    const last = rest[rest.length - 1]!;
+    const closing = first === "(" ? ")" : first;
+    if (last === closing) return unescapeAndDecode(rest.slice(1, -1));
+  }
+  return null;
+}
+
+// single left-to-right pass: backslash escapes and entity references
+function unescapeAndDecode(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i]!;
+    if (c === "\\" && i + 1 < s.length && /[!-/:-@[-`{-~]/.test(s[i + 1]!)) {
+      out += s[i + 1]!;
+      i += 2;
+      continue;
+    }
+    if (c === "&") {
+      const m = s.slice(i).match(/^&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z][a-zA-Z0-9]*);/);
+      if (m) { out += decodeEntity(m[0]!); i += m[0]!.length; continue; }
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
 function stripQuotes(s: string): string {
@@ -549,9 +654,10 @@ function collectRefs(lines: string[], refs: Map<string, LinkReference>) {
     const m = line.match(re);
     if (m) {
       const label = m[1]!.trim().toLowerCase().replace(/\s+/g, " ");
-      const t = m[3]! ? stripQuotes(m[3]!.trim()) : undefined;
-      if (t !== undefined) refs.set(label, { label: m[1]!, url: m[2]!, title: t });
-      else refs.set(label, { label: m[1]!, url: m[2]! });
+      const dest = parseLinkDestination(m[2]! + (m[3] ? " " + m[3] : ""));
+      if (!dest) continue;
+      if (dest.title !== undefined) refs.set(label, { label: m[1]!, url: dest.url, title: dest.title });
+      else refs.set(label, { label: m[1]!, url: dest.url });
     }
   }
 }

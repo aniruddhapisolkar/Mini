@@ -10,12 +10,17 @@ export function buildMathML(expr: Expression, displayMode = false, latex?: strin
 
 function mmlNode(node: any): string {
   if (!node) return "";
+  const renderBody = (b: unknown): string =>
+    Array.isArray(b) ? (b as Expression).map(n => mmlNode(n)).join("") : "";
   switch (node.type) {
     case "ord": case "mathord": case "text":
+      if (Array.isArray(node.body)) return `<mrow>${renderBody(node.body)}</mrow>`;
       return `<mi>${escapeXml(String(node.text ?? ""))}</mi>`;
     case "operator":
+      if (Array.isArray(node.body)) return `<mrow>${renderBody(node.body)}</mrow>`;
       return `<mo>${escapeXml(String(node.text ?? node.name ?? ""))}</mo>`;
     case "bin": case "rel": case "open": case "close": case "punct": case "inner":
+      if (Array.isArray(node.body)) return `<mrow>${renderBody(node.body)}</mrow>`;
       return `<mo>${escapeXml(node.text ?? "")}</mo>`;
     case "genfrac": {
       const num = (node.numerator as Expression).map(mmlNode).join("");
