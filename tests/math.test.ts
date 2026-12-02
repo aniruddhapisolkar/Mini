@@ -166,4 +166,34 @@ describe("MiniMath new functionality (gap fill)", () => {
   it("infix fractions render in MathML", () => {
     expect(renderToMathML("n \\choose k")).toContain("mfrac");
   });
+  it("\\gdef persists as a global macro", () => {
+    const out = renderToHTML("\\gdef\\myx{x^2}\\myx");
+    expect(out).toContain("msupsub");
+  });
+  it("\\global\\def defines a macro", () => {
+    const out = renderToHTML("\\global\\def\\myy{y}\\myy");
+    expect(out).toContain(">y<");
+  });
+  it("user macros shadow builtins", () => {
+    const out = renderToHTML("\\def\\bar{Q}\\bar");
+    expect(out).toContain(">Q<");
+  });
+  it("\\relax is a silent no-op", () => {
+    const stripLatex = (s: string) => s.replace(/ data-latex="[^"]*"/, "");
+    expect(stripLatex(renderToHTML("a\\relax b"))).not.toContain("relax");
+  });
+  it("\\textcircled renders an enclosing circle", () => {
+    expect(renderToHTML("\\textcircled{r}")).toContain("◯");
+  });
+  it("\\hdashline renders a dashed rule", () => {
+    const out = renderToHTML("\\begin{array}{cc}a&b\\\\ \\hdashline c&d\\end{array}");
+    expect(out).toContain("dashed");
+  });
+  it("\\ce processes arrows and charges", () => {
+    expect(renderToHTML("\\ce{A <=> B}")).toContain("⇄");
+    expect(renderToHTML("\\ce{A <-> B}")).toContain("↔");
+    expect(renderToHTML("\\ce{A -> B}")).toContain("→");
+    expect(renderToHTML("\\ce{SO4^{2-}}")).toContain("sup");
+    expect(renderToHTML("\\ce{H2O}")).toContain("sub");
+  });
 });

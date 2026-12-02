@@ -202,7 +202,7 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       const style = meta.kind === "htmlStyle" ? ` style="${escapeHtml(meta.arg)}"` : "";
       return `<span${cls}${id}${style}>${body}</span>`;
     }
-    case "hline": return `<span class="hline" style="display:block;border-bottom:1px solid currentColor;margin:0.15em 0;width:100%"></span>`;
+    case "hline": return `<span class="hline" style="display:block;border-bottom:1px ${node.dashed ? "dashed" : "solid"} currentColor;margin:0.15em 0;width:100%"></span>`;
     case "tag": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
       return `<span class="tag">${body}</span>`;
@@ -304,6 +304,7 @@ function accentChar(label: string): string {
     overgroup: "⏞", undergroup: "⏟", Overrightarrow: "⇒",
     overbracket: "⌈", underbracket: "⌊", overlinesegment: "‾", underlinesegment: "_",
     widecheck: "ˇ", utilde: "˜", mathring: "˚", dddot: "...", ddddot: "....",
+    textcircled: "◯",
   };
   return map[label] ?? "̂";
 }
