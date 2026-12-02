@@ -85,6 +85,7 @@ export const misc: Record<string, string> = {
   sphericalangle: "∢", top: "⊤", bot: "⊥", triangle: "△",
   square: "□", diamond: "◇", star: "⋆", checkmark: "✓",
   dagger: "†", ddagger: "‡", S: "§", P: "¶", copyright: "©",
+  surd: "√", maltese: "✠", minuso: "⊖",
 };
 
 // Accents (combining)

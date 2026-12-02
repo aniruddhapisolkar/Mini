@@ -39,7 +39,7 @@ export interface MathModel extends SemanticModel {
 
 export function parseLatex(latex: string, options: MathOptions = {}): { expr: Expression | null; error?: string } {
   try {
-    const p = new Parser(latex, "math", { macros: options.macros, maxExpand: options.maxExpand, throwOnError: options.throwOnError });
+    const p = new Parser(latex, "math", { macros: options.macros, maxExpand: options.maxExpand, throwOnError: options.throwOnError, trust: options.trust });
     const expr = p.parse();
     return { expr };
   } catch (e) {

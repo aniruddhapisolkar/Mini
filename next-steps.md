@@ -1,6 +1,8 @@
 # Mini — Next Steps (Remaining Work)
 
-Reference for follow-up agents. State as of latest main: 264 tests passing, typecheck clean, zero runtime deps, ~236K bundled (tree-shakeable). All 6 modules implemented; not yet at full parity with inspirations.
+Reference for follow-up agents. State as of latest main: 283 tests passing, typecheck clean, zero runtime deps, ~236K bundled (tree-shakeable). All 6 modules implemented; not yet at full parity with inspirations.
+
+Recent progress: KaTeX infix fractions (\over, \atop, \above, \choose, \brace, \brack, withdelims variants), \pmod/\mod/\pod full, \surd/\maltese/\minuso, \leftroot/\uproot, \smash[t]/[b], \mathop/\mathbin/\mathrel/\mathopen/\mathclose/\mathpunct/\mathinner/\mathord atom typing, \multicolumn/\multirow, \arraystretch, \href/\htmlClass trust handling, \includegraphics options, smallmatrix sizing, \nonumber/\notag. MiniText: CommonMark delimiter-run emphasis algorithm, link destination/title escape+entity handling, href percent-encoding, entity fixes (U+FFFD). CommonMark spec: 454/652 (69.6%).
 
 ## 1. MiniMath (Alice) — KaTeX parity (highest priority)
 
@@ -12,17 +14,17 @@ Reference for follow-up agents. State as of latest main: 264 tests passing, type
 - `\mathop`, `\mathbin`, `\mathrel`, etc. (currently no-ops; should change atom type).
 - `\leftroot`, `\uproot` for root index positioning.
 - `\surd` (sqrt symbol without vinculum).
-- `\atop`, `\atopwithdelims`.
-- `\choose`, `\brace`, `\brack` (binomial variants).
-- `\pmod`, `\mod`, `\pod` full (currently partial).
+- `\atop`, `\atopwithdelims` (done)
+- `\choose`, `\brace`, `\brack` (done)
+- `\pmod`, `\mod`, `\pod` full (done)
 - `\tag*` (unnumbered tag).
-- `\nonumber`, `\notag`.
+- `\nonumber`, `\notag` (done)
 - `\label`, `\ref`, `\eqref` (cross-references).
-- `\href` protocol/trust handling (currently renders <a>).
-- `\includegraphics` width/height/totalheight/alt parsing (currently ignores opts).
+- `\href` protocol/trust handling (done — requires trust option, like KaTeX).
+- `\includegraphics` width/height/totalheight/alt parsing (done; requires trust).
 - `\raisebox` full height/depth args (partially done).
 - `\reflectbox` (done).
-- `\smash` with [t]/[b] (currently ignores).
+- `\smash` with [t]/[b] (done).
 - `\phantom` variants (done).
 - `\kern`, `\mkern`, `\mspace` (done).
 - `\hfill`, `\hfil`, `\hfilll` (done).
@@ -97,15 +99,15 @@ Reference for follow-up agents. State as of latest main: 264 tests passing, type
 - \operatorname, \operatorname* (done)
 - \DeclareMathOperator (done)
 - \mod, \pmod, \bmod, \pod (done)
-- \atop, \choose, \brace, \brack
-- \leftroot, \uproot
-- \surd
+- \atop, \choose, \brace, \brack (done)
+- \leftroot, \uproot (done)
+- \surd (done)
 - \textcircled
-- \maltese, \minuso, etc. (misc symbols)
-- \arraystretch
+- \maltese, \minuso (done)
+- \arraystretch (done)
 - \hline, \cline (done)
-- \multicolumn (missing)
-- \multirow (missing)
+- \multicolumn (done basic)
+- \multirow (done basic)
 - \cline (done)
 - \hdashline, \cdashline (dashed rules)
 - \hphantom (done)
@@ -154,12 +156,15 @@ Reference for follow-up agents. State as of latest main: 264 tests passing, type
 
 ## 3. MiniText (Jimbo) — CommonMark spec compliance
 
-### Current: 379/652 (58%)
+### Current: 454/652 (69.6%)
 ### Missing
 - Raw HTML blocks (currently 10%)
-- Block quotes (currently 0%)
+- Emphasis edge cases remaining (~11 spec examples; delimiter-run algorithm implemented)
+- Link destinations/titles: remaining edge cases (~26 in Links + ref defs)
+- List items: loose/tight and content-indent edge cases (20/48)
+- Code spans edge cases (13/22)
 - Fenced/indented code blocks (highlighting)
-- Emphasis edge cases (flanking rules)
+- Block quotes (done — next-steps previously stale)
 - Reference link definitions (done)
 - Tables (GFM) (done)
 - Task lists (done)
@@ -278,8 +283,8 @@ Reference for follow-up agents. State as of latest main: 264 tests passing, type
 
 ## 11. Testing
 
-- 264 tests passing (9 test files).
-- Need: full CommonMark spec harness (currently 379/652 = 58%).
+- 283 tests passing (10 test files).
+- Need: full CommonMark spec harness (currently 454/652 = 69.6%).
 - KaTeX compatibility tests against KaTeX test corpus.
 - Cross-module integration tests (beyond registration).
 - Visual regression tests.
