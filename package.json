@@ -55,9 +55,13 @@
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1",
     "typescript": "^5.6.0",
     "vitest": "^2.1.0"
   },
   "license": "MIT",
-  "sideEffects": ["./dist/Mini*/index.js", "./dist/cjs/Mini*/index.js"]
+  "sideEffects": [
+    "./dist/Mini*/index.js",
+    "./dist/cjs/Mini*/index.js"
+  ]
 }

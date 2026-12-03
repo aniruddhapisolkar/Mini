@@ -271,7 +271,8 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       const amt = node.amount ?? 0;
       const h = node.height;
       const d = node.depth;
-      const style = `vertical-align:${amt}em${h !== undefined ? `;height:${h}em` : ""}${d !== undefined ? `;depth:${d}em` : ""}`;
+      // explicit [height] / [depth] args size the box; depth extends it below the baseline
+      const style = `vertical-align:${amt}em${h !== undefined ? `;height:${h}em;line-height:${h}em` : ""}${d !== undefined ? `;padding-bottom:${d}em` : ""}`;
       return `<span class="mraisebox" style="${style}">${body}</span>`;
     }
     case "vcenter": case "smash": case "hbox": {

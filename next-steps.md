@@ -31,15 +31,13 @@ State: typecheck and test suite pass; zero runtime dependencies. All six modules
 - Needed still: argument substitution refinements (\@ifstar, \@ifnextchar and \expandafter are implemented).
 
 ### Incremental/streaming rendering
-- Current: createMathStream (basic), update() (full re-render).
-- Needed: IncrementalUpdate with changedRanges; patch DOM instead of rebuild; StreamController backpressure.
+- createIncrementalMath patches only changed top-level nodes and returns changedRanges; createMathStream adds pause/resume backpressure.
 
 ### Auto-render
-- Current: renderMathInElement (basic).
-- Needed: displayMode detection, processEscapes, delimiters config, preProcess.
+- renderMathInElement supports delimiters config, processEscapes, preProcess, ignoredTags and display mode per delimiter.
 
 ### Copy-tex
-- Needed: click-to-copy handler (optional, browser-side).
+- enableCopyTex / renderMathInElement({ copyTex: true }) copy the LaTeX source on click.
 
 ## 2. MiniDiagram (Alice) — more diagram types & features
 

@@ -242,24 +242,85 @@ export function illustrate(source: string, container: HTMLElement, options?: any
   return { id: "illustration", update() {}, destroy() { svg.remove(); } };
 }
 
-export function renderMathInElement(root: HTMLElement, options: MathOptions = {}): void {
+export interface MathDelimiter { left: string; right: string; display: boolean }
+
+export interface AutoRenderOptions extends MathOptions {
+  /** Delimiters to look for. Default: $$...$$ (display) and $...$ (inline). */
+  delimiters?: MathDelimiter[];
+  /** Also render \(...\) and \[...\]. Default: false. */
+  processEscapes?: boolean;
+  /** Rewrite each math source before rendering. */
+  preProcess?: (math: string) => string;
+  /** Tags to skip. Default: script, style, noscript, code, pre, textarea. */
+  ignoredTags?: string[];
+  /** Copy the LaTeX source to the clipboard when a rendered formula is clicked. */
+  copyTex?: boolean;
+}
+
+const DEFAULT_DELIMITERS: MathDelimiter[] = [
+  { left: "$$", right: "$$", display: true },
+  { left: "$", right: "$", display: false },
+];
+const DEFAULT_IGNORED = ["SCRIPT", "STYLE", "NOSCRIPT", "CODE", "PRE", "TEXTAREA"];
+
+function escRe(s: string): string { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+
+function buildDelimiterRe(delims: MathDelimiter[], processEscapes: boolean): { re: RegExp; kinds: Array<{ display: boolean; group: string }> } {
+  const parts: string[] = [];
+  const kinds: Array<{ display: boolean; group: string }> = [];
+  delims.forEach((d, i) => {
+    parts.push(`(?<l${i}>${escRe(d.left)})(?<m${i}>[\\s\\S]+?)${escRe(d.right)}`);
+    kinds.push({ display: d.display, group: `m${i}` });
+  });
+  if (processEscapes) {
+    parts.push(`(?<le>\\\\\\[)(?<me>[\\s\\S]+?)\\\\\\]`);
+    kinds.push({ display: true, group: "me" });
+    parts.push(`(?<li>\\\\\\()(?<mi>[\\s\\S]+?)\\\\\\)`);
+    kinds.push({ display: false, group: "mi" });
+  }
+  return { re: new RegExp(parts.join("|"), "g"), kinds };
+}
+
+/** Copy the LaTeX source of every rendered formula under `root` on click. */
+export function enableCopyTex(root: HTMLElement): void {
+  root.addEventListener("click", (ev) => {
+    const target = (ev.target as HTMLElement | null)?.closest?.("[data-latex]") as HTMLElement | null;
+    if (!target) return;
+    const tex = target.getAttribute("data-latex") ?? "";
+    const nav = (globalThis as any).navigator;
+    if (nav?.clipboard?.writeText) { void nav.clipboard.writeText(tex); return; }
+    const ta = document.createElement("textarea");
+    ta.value = tex;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch { /* clipboard unavailable */ }
+    ta.remove();
+  });
+}
+
+export function renderMathInElement(root: HTMLElement, options: AutoRenderOptions = {}): void {
+  const delims = options.delimiters ?? DEFAULT_DELIMITERS;
+  const ignored = new Set((options.ignoredTags ?? DEFAULT_IGNORED).map(t => t.toUpperCase()));
+  const { re, kinds } = buildDelimiterRe(delims, options.processEscapes === true);
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent || "";
-      // $$...$$ display, $...$ inline
-      const re = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
+      if (!text.includes(delims[0]?.left ?? "$") && !options.processEscapes) return;
+      re.lastIndex = 0;
       let match: RegExpExecArray | null;
       let lastIndex = 0;
       const frag = document.createDocumentFragment();
       let hasMath = false;
       while ((match = re.exec(text)) !== null) {
+        const groups = match.groups ?? {};
+        const kind = kinds.find(k => groups[k.group] !== undefined);
+        if (!kind) continue;
         if (match.index > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
-        const latex = (match[1] ?? match[2]) as string;
-        const display = !!match[1];
+        let latex = groups[kind.group] as string;
+        if (options.preProcess) latex = options.preProcess(latex);
         const span = document.createElement("span");
         span.className = "mini-math-autorender";
-        const html = renderToHTML(latex, { ...options, displayMode: display });
-        span.innerHTML = html;
+        span.innerHTML = renderToHTML(latex, { ...options, displayMode: kind.display });
         frag.appendChild(span);
         lastIndex = re.lastIndex;
         hasMath = true;
@@ -270,26 +331,101 @@ export function renderMathInElement(root: HTMLElement, options: MathOptions = {}
       }
     } else if (node.nodeType === Node.ELEMENT_NODE) {
       const el = node as HTMLElement;
-      if (el.tagName === "SCRIPT" || el.tagName === "STYLE" || el.tagName === "NOSCRIPT") return;
-      // copy childNodes to array to allow mutation
+      if (ignored.has(el.tagName)) return;
       Array.from(el.childNodes).forEach(walk);
     }
   };
   walk(root);
+  if (options.copyTex) enableCopyTex(root);
 }
 
-export function createMathStream(container: HTMLElement, options: MathOptions = {}): { push: (chunk: string) => void; flush: () => void; destroy: () => void } {
+export interface MathStreamController {
+  push(chunk: string): boolean;
+  flush(): void;
+  update(latex: string): MathUpdate;
+  pause(): void;
+  resume(): void;
+  destroy(): void;
+}
+
+export interface MathUpdate { changedRanges: Array<{ start: number; end: number }> }
+
+/**
+ * Incremental math rendering: top-level parse nodes are rendered into their own
+ * spans, and an update only replaces the spans whose node changed.
+ */
+export function createIncrementalMath(container: HTMLElement, options: MathOptions = {}): {
+  update(latex: string): MathUpdate;
+  destroy(): void;
+} {
+  const wrapper = document.createElement("span");
+  wrapper.className = "mini-math mini-math-incremental";
+  container.appendChild(wrapper);
+  let keys: string[] = [];
+  let spans: HTMLSpanElement[] = [];
+
+  const nodesFor = (latex: string): { nodes: Expression; keys: string[] } | null => {
+    const { expr, error } = parseLatex(latex, options);
+    if (!expr) return null;
+    const nodes = resolveReferences(expr, options.labels);
+    return { nodes, keys: nodes.map(n => JSON.stringify(n)) };
+  };
+
+  return {
+    update(latex: string): MathUpdate {
+      const parsed = nodesFor(latex);
+      if (!parsed) {
+        wrapper.innerHTML = renderToHTML(latex, options);
+        keys = [];
+        spans = [];
+        return { changedRanges: [{ start: 0, end: 1 }] };
+      }
+      const { nodes, keys: nextKeys } = parsed;
+      let prefix = 0;
+      while (prefix < keys.length && prefix < nextKeys.length && keys[prefix] === nextKeys[prefix]) prefix++;
+      let suffix = 0;
+      while (suffix < keys.length - prefix && suffix < nextKeys.length - prefix
+        && keys[keys.length - 1 - suffix] === nextKeys[nextKeys.length - 1 - suffix]) suffix++;
+      const oldEnd = keys.length - suffix;
+      const newEnd = nextKeys.length - suffix;
+      for (let i = prefix; i < oldEnd; i++) spans[i]?.remove();
+      const added: HTMLSpanElement[] = [];
+      for (let i = prefix; i < newEnd; i++) {
+        const span = document.createElement("span");
+        span.className = "mini-math-node";
+        span.innerHTML = buildHTML([nodes[i]!], options, latex);
+        added.push(span);
+      }
+      const anchor = spans[oldEnd] ?? null;
+      for (const span of added) wrapper.insertBefore(span, anchor);
+      spans = [...spans.slice(0, prefix), ...added, ...spans.slice(oldEnd)];
+      keys = nextKeys;
+      return { changedRanges: prefix === newEnd ? [] : [{ start: prefix, end: newEnd }] };
+    },
+    destroy() { wrapper.remove(); },
+  };
+}
+
+export function createMathStream(container: HTMLElement, options: MathOptions = {}): MathStreamController {
   let buffer = "";
+  let paused = false;
   const wrapper = document.createElement("span");
   wrapper.className = "mini-math-stream";
   container.appendChild(wrapper);
-  const render = () => {
-    wrapper.innerHTML = renderToHTML(buffer, options);
-  };
+  const incremental = createIncrementalMath(wrapper, options);
+  const render = () => { incremental.update(buffer); };
   return {
-    push(chunk: string) { buffer += chunk; render(); },
+    push(chunk: string): boolean {
+      buffer += chunk;
+      if (paused) return false; // backpressure: caller should stop sending
+      render();
+      return true;
+    },
     flush() { render(); },
-    destroy() { wrapper.remove(); },
+    update(latex: string) { buffer = latex; return incremental.update(latex); },
+    pause() { paused = true; },
+    resume() { paused = false; render(); },
+    destroy() { incremental.destroy(); wrapper.remove(); },
   };
 }
 
