@@ -31,6 +31,8 @@ export interface CodeToken {
   scope: TokenScope;
   line: number;
   column: number;
+  /** Optional note attached by a caller-supplied annotator. */
+  annotation?: string;
 }
 
 export interface CodeModel {
@@ -56,4 +58,25 @@ export interface Theme {
   colors: Partial<Record<TokenScope, string>>;
   background: string;
   foreground: string;
+}
+
+export interface TokenizeCheckpoint {
+  offset: number;
+  line: number;
+  column: number;
+  tokenCount: number;
+}
+
+export interface IncrementalState {
+  language: string;
+  source: string;
+  tokens: CodeToken[];
+  checkpoints: Map<number, TokenizeCheckpoint>;
+}
+
+export interface FoldRange {
+  /** 1-based first line of the foldable block. */
+  start: number;
+  /** 1-based last line of the foldable block. */
+  end: number;
 }

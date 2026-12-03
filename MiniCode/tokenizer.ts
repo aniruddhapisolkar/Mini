@@ -1,6 +1,6 @@
 // MiniCode — Tokenizer (regex-based, Prism-style) with multi-language grammars
 
-import type { CodeToken, LanguageGrammar, TokenScope } from "./types.js";
+import type { CodeToken, LanguageGrammar, TokenScope, IncrementalState, TokenizeCheckpoint, FoldRange } from "./types.js";
 import { LANGUAGE_TABLE, LANGUAGE_ALIASES } from "./languages.js";
 
 function makeGrammar(id: string, rules: Array<[TokenScope, RegExp]>, aliases?: string[]): LanguageGrammar {
@@ -427,13 +427,30 @@ function getCombinedRegex(grammar: LanguageGrammar): RegExp | null {
   return combined;
 }
 
-export function tokenize(source: string, language: string): CodeToken[] {
-  const grammar = getGrammar(language);
-  const tokens: CodeToken[] = [];
-  const combined = getCombinedRegex(grammar);
-  let line = 0, column = 0;
-  // Match across the source so multi-line grammar rules actually work, then
-  // split tokens at newline boundaries for the renderer and source positions.
+interface ScanResult { tokens: CodeToken[]; checkpoints: Map<number, TokenizeCheckpoint> }
+
+/** Scan `source` from a token boundary, optionally reusing already emitted tokens. */
+function scan(
+  source: string,
+  grammar: LanguageGrammar,
+  combined: RegExp | null,
+  startOffset = 0,
+  startLine = 0,
+  startColumn = 0,
+  initial: CodeToken[] = [],
+): ScanResult {
+  const tokens = initial;
+  const checkpoints = new Map<number, TokenizeCheckpoint>();
+  let line = startLine;
+  let column = startColumn;
+  checkpoints.set(line, { offset: startOffset, line, column, tokenCount: tokens.length });
+  const mark = (offset: number) => {
+    if (offset === 0 || source.charAt(offset - 1) === "\n") {
+      checkpoints.set(line, { offset, line, column, tokenCount: tokens.length });
+    }
+  };
+  // Match across the source so multi-line grammar rules work, then split tokens
+  // at newline boundaries for the renderer and source positions.
   const emit = (text: string, scope: TokenScope) => {
     let start = 0;
     for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
@@ -450,14 +467,15 @@ export function tokenize(source: string, language: string): CodeToken[] {
     }
   };
   if (!combined) {
-    emit(source, "plain");
-    return tokens;
+    emit(source.slice(startOffset), "plain");
+    return { tokens, checkpoints };
   }
-  combined.lastIndex = 0;
-  let last = 0;
+  combined.lastIndex = startOffset;
+  let last = startOffset;
   let m: RegExpExecArray | null;
   while ((m = combined.exec(source)) !== null) {
-    emit(source.slice(last, m.index), "plain");
+    if (m.index > last) emit(source.slice(last, m.index), "plain");
+    mark(m.index);
     last = m.index;
     if (m[0].length === 0) { combined.lastIndex++; continue; }
     let scope: TokenScope = "plain";
@@ -469,7 +487,151 @@ export function tokenize(source: string, language: string): CodeToken[] {
     }
     emit(m[0], scope);
     last += m[0].length;
+    mark(last);
   }
   emit(source.slice(last), "plain");
-  return tokens;
+  return { tokens, checkpoints };
+}
+
+// ---------- embedded languages ----------
+
+interface EmbeddedRegion { start: number; end: number; language: string }
+
+const EMBEDDING_HOSTS = new Set(["markdown", "html", "xml", "vue", "svelte"]);
+
+function findEmbeddedRegions(source: string, host: string): EmbeddedRegion[] {
+  const out: EmbeddedRegion[] = [];
+  const push = (m: RegExpExecArray, group: number, language: string) => {
+    const idx = m.indices?.[group];
+    if (!idx) return;
+    out.push({ start: idx[0]!, end: idx[1]!, language });
+  };
+  if (host === "markdown") {
+    const re = /(^|\n)(`{3,}|~{3,})([\w+#.-]*)[^\n]*\n([\s\S]*?)\n?\2[ \t]*(?=\n|$)/dg;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(source)) !== null) push(m, 4, m[3] || "text");
+  } else {
+    const script = /<script\b([^>]*)>([\s\S]*?)<\/script>/dgi;
+    let m: RegExpExecArray | null;
+    while ((m = script.exec(source)) !== null) push(m, 2, /lang=["']?(?:ts|typescript)/i.test(m[1] ?? "") ? "typescript" : "javascript");
+    const style = /<style\b[^>]*>([\s\S]*?)<\/style>/dgi;
+    while ((m = style.exec(source)) !== null) push(m, 1, "css");
+  }
+  return out;
+}
+
+function applyEmbedded(source: string, host: string, tokens: CodeToken[], depth = 0): CodeToken[] {
+  if (depth > 2 || !EMBEDDING_HOSTS.has(host)) return tokens;
+  const regions = findEmbeddedRegions(source, host);
+  if (!regions.length) return tokens;
+  const lineStarts: number[] = [0];
+  for (let i = 0; i < source.length; i++) if (source[i] === "\n") lineStarts.push(i + 1);
+  const lineOf = (offset: number): number => {
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (lineStarts[mid]! <= offset) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  const abs = (t: CodeToken): number => (lineStarts[t.line] ?? 0) + t.column;
+  const out: CodeToken[] = [];
+  let ti = 0;
+  for (const region of regions) {
+    while (ti < tokens.length && abs(tokens[ti]!) < region.start) out.push(tokens[ti++]!);
+    while (ti < tokens.length && abs(tokens[ti]!) < region.end) ti++;
+    const startLine = lineOf(region.start);
+    const startColumn = region.start - (lineStarts[startLine] ?? 0);
+    const inner = tokenize(source.slice(region.start, region.end), region.language, undefined, depth + 1);
+    for (const t of inner) {
+      out.push({ ...t, line: t.line + startLine, column: t.line === 0 ? t.column + startColumn : t.column });
+    }
+  }
+  while (ti < tokens.length) out.push(tokens[ti++]!);
+  return out;
+}
+
+export interface TokenizeOptions {
+  /** Attach a note to matching tokens. */
+  annotate?: (token: CodeToken) => string | undefined;
+}
+
+export function tokenize(source: string, language: string, options?: TokenizeOptions, depth = 0): CodeToken[] {
+  const grammar = getGrammar(language);
+  const { tokens } = scan(source, grammar, getCombinedRegex(grammar));
+  const embedded = applyEmbedded(source, grammar.id, tokens, depth);
+  return options?.annotate ? embedded.map(t => { const a = options.annotate!(t); return a ? { ...t, annotation: a } : t; }) : embedded;
+}
+
+/**
+ * Incremental tokenization: resume the scan from the last token boundary that
+ * precedes the first changed line, so unchanged prefixes are never re-scanned.
+ */
+export function tokenizeIncremental(
+  source: string,
+  language: string,
+  previous?: IncrementalState,
+): { tokens: CodeToken[]; state: IncrementalState; reusedLines: number } {
+  const grammar = getGrammar(language);
+  const combined = getCombinedRegex(grammar);
+  let resume: TokenizeCheckpoint | undefined;
+  if (previous && previous.language === grammar.id) {
+    const prevLines = previous.source.split("\n");
+    const nextLines = source.split("\n");
+    let changed = 0;
+    while (changed < prevLines.length && changed < nextLines.length && prevLines[changed] === nextLines[changed]) changed++;
+    for (let j = changed; j >= 0 && !resume; j--) resume = previous.checkpoints.get(j);
+  }
+  const result = resume
+    ? scan(source, grammar, combined, resume.offset, resume.line, resume.column, previous!.tokens.slice(0, resume.tokenCount))
+    : scan(source, grammar, combined);
+  const tokens = applyEmbedded(source, grammar.id, result.tokens);
+  return {
+    tokens,
+    state: { language: grammar.id, source, tokens, checkpoints: result.checkpoints },
+    reusedLines: resume?.line ?? 0,
+  };
+}
+
+// ---------- folding ----------
+
+const OPENERS = "{[(";
+const CLOSERS = "}])";
+
+/** Foldable blocks: bracket matching, falling back to indentation. */
+export function computeFoldRanges(source: string): FoldRange[] {
+  const lines = source.split("\n");
+  const stack: number[] = [];
+  const ranges: FoldRange[] = [];
+  let quote: string | null = null;
+  for (let li = 0; li < lines.length; li++) {
+    const text = lines[li]!;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i]!;
+      if (quote) {
+        if (c === "\\") { i++; continue; }
+        if (c === quote) quote = null;
+        continue;
+      }
+      if (c === '"' || c === "'" || c === "`") { quote = c; continue; }
+      if (c === "/" && text[i + 1] === "/") break;
+      if (c === "#") break;
+      if (OPENERS.includes(c)) stack.push(li);
+      else if (CLOSERS.includes(c)) {
+        const open = stack.pop();
+        if (open !== undefined && li > open) ranges.push({ start: open + 1, end: li + 1 });
+      }
+    }
+  }
+  if (ranges.length) return ranges.sort((a, b) => a.start - b.start);
+  // indentation-based fallback (Python-like)
+  const indents = lines.map(l => (/^\s*/.exec(l)?.[0].length ?? 0));
+  const indStack: number[] = [];
+  for (let li = 0; li < lines.length; li++) {
+    if (!lines[li]!.trim()) continue;
+    while (indStack.length && indents[li]! <= indents[indStack[indStack.length - 1]!]!) {
+      const open = indStack.pop()!;
+      if (li - 1 > open) ranges.push({ start: open + 1, end: li });
+    }
+    indStack.push(li);
+  }
+  return ranges.sort((a, b) => a.start - b.start);
 }

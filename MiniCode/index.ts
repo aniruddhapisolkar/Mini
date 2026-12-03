@@ -5,8 +5,8 @@ import type {
 } from "../MiniRender/core/interfaces.js";
 import type { RenderHandle, MeasureConstraints, MeasureResult } from "../MiniRender/core/types.js";
 import { register } from "../MiniRender/core/registry.js";
-import { tokenize, getGrammar, listLanguages } from "./tokenizer.js";
-import type { CodeModel, CodeToken } from "./types.js";
+import { tokenize, tokenizeIncremental, computeFoldRanges, getGrammar, listLanguages } from "./tokenizer.js";
+import type { CodeModel, CodeToken, IncrementalState, FoldRange } from "./types.js";
 import { getTheme } from "./themes.js";
 import { TextProcessor } from "../MiniRender/text/index.js";
 const escapeHtml = TextProcessor.escapeHtml;
@@ -43,6 +43,19 @@ function paintCode(wrapper: HTMLElement, m: CodeModel, opts: Record<string, unkn
   const code = document.createElement("code");
   code.className = `language-${m.language}`;
 
+  // folding: gutter toggles collapse a block into a one-line placeholder
+  const folding = opts.fold !== false;
+  const ranges: FoldRange[] = folding ? computeFoldRanges(m.source) : [];
+  const rangeAt = new Map<number, FoldRange>();
+  for (const r of ranges) rangeAt.set(r.start, r);
+  const collapsed = new Set<number>((opts.foldedLines as number[]) ?? []);
+  const lineEls: HTMLElement[] = [];
+  const onLineClick = opts.onLineClick as ((line: number, ev: MouseEvent) => void) | undefined;
+  const onTokenClick = opts.onTokenClick as ((token: CodeToken, ev: MouseEvent) => void) | undefined;
+  const annotations = (opts.annotations as Array<{ line: number; text: string; kind?: string }>) ?? [];
+  const annotationAt = new Map<number, string>();
+  for (const a of annotations) annotationAt.set(a.line, a.text);
+
   for (let li = 0; li < lines.length; li++) {
     const lineEl = document.createElement("div");
     lineEl.className = "mini-code-line";
@@ -52,6 +65,45 @@ function paintCode(wrapper: HTMLElement, m: CodeModel, opts: Record<string, unkn
     if (diffEntry) {
       lineEl.style.background = diffEntry.type === "add" ? "rgba(46,160,67,0.15)" : "rgba(248,81,73,0.15)";
     }
+
+    lineEls.push(lineEl);
+    const fold = rangeAt.get(li + 1);
+    if (fold) {
+      const toggle = document.createElement("span");
+      toggle.className = "mini-code-fold";
+      toggle.textContent = collapsed.has(li + 1) ? "▸" : "▾";
+      toggle.style.cursor = "pointer";
+      toggle.style.marginRight = "0.4em";
+      toggle.style.userSelect = "none";
+      toggle.setAttribute("role", "button");
+      toggle.setAttribute("aria-label", `Fold lines ${fold.start}-${fold.end}`);
+      toggle.addEventListener("click", () => {
+        const now = collapsed.has(fold.start);
+        if (now) collapsed.delete(fold.start); else collapsed.add(fold.start);
+        toggle.textContent = now ? "▾" : "▸";
+        for (let k = fold.start + 1; k <= fold.end; k++) {
+          const el = lineEls[k - 1];
+          if (el) el.style.display = now ? "" : "none";
+        }
+        placeholder.style.display = now ? "none" : "";
+        placeholder.textContent = `⋯ ${fold.end - fold.start} lines`;
+      });
+      lineEl.insertBefore(toggle, lineEl.firstChild);
+      const placeholder = document.createElement("div");
+      placeholder.className = "mini-code-folded";
+      placeholder.style.display = collapsed.has(li + 1) ? "" : "none";
+      placeholder.style.color = theme.colors.comment ?? theme.foreground;
+      placeholder.textContent = `⋯ ${fold.end - fold.start} lines`;
+      code.appendChild(lineEl);
+      code.appendChild(placeholder);
+      if (collapsed.has(li + 1)) {
+        for (let k = fold.start + 1; k <= fold.end; k++) {
+          const el = lineEls[k - 1];
+          if (el) el.style.display = "none";
+        }
+      }
+    }
+    if (onLineClick) lineEl.addEventListener("click", (ev) => onLineClick(li + 1, ev as MouseEvent));
 
     if (lineNumbers) {
       const ln = document.createElement("span");
@@ -86,13 +138,85 @@ function paintCode(wrapper: HTMLElement, m: CodeModel, opts: Record<string, unkn
         span.className = `token ${tok.scope}`;
         span.textContent = tok.text;
         span.style.color = theme.colors[tok.scope] || theme.foreground;
+        if (tok.annotation) {
+          span.title = tok.annotation;
+          span.setAttribute("data-annotation", tok.annotation);
+        }
+        if (onTokenClick) span.addEventListener("click", (ev) => onTokenClick(tok, ev as MouseEvent));
         lineEl.appendChild(span);
       }
     }
-    code.appendChild(lineEl);
+    const note = annotationAt.get(li + 1);
+    if (note) {
+      const badge = document.createElement("span");
+      badge.className = "mini-code-annotation";
+      badge.textContent = note;
+      badge.style.marginLeft = "1em";
+      badge.style.color = theme.colors.comment ?? theme.foreground;
+      badge.style.fontStyle = "italic";
+      lineEl.appendChild(badge);
+    }
+    if (!fold || !rangeAt.has(li + 1)) code.appendChild(lineEl);
+  }
+  // apply ranges that start collapsed (their lines only exist after the loop)
+  for (const r of ranges) {
+    if (!collapsed.has(r.start)) continue;
+    for (let k = r.start + 1; k <= r.end; k++) {
+      const el = lineEls[k - 1];
+      if (el) el.style.display = "none";
+    }
   }
   pre.appendChild(code);
   wrapper.appendChild(pre);
+
+  if (opts.copy !== false) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "mini-code-copy";
+    button.textContent = "Copy";
+    button.setAttribute("aria-label", "Copy code to clipboard");
+    button.style.cssText = "position:sticky;float:right;top:0;font:inherit;font-size:11px;cursor:pointer;border:1px solid currentColor;border-radius:4px;background:transparent;color:inherit;padding:2px 6px";
+    button.addEventListener("click", () => {
+      const nav = (globalThis as any).navigator;
+      if (nav?.clipboard?.writeText) { void nav.clipboard.writeText(m.source); button.textContent = "Copied"; return; }
+      const ta = document.createElement("textarea");
+      ta.value = m.source;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); button.textContent = "Copied"; } catch { /* clipboard unavailable */ }
+      ta.remove();
+    });
+    wrapper.appendChild(button);
+  }
+}
+
+/**
+ * Streaming code rendering: each push re-tokenizes only the changed suffix and
+ * appends the new lines, so long streams stay cheap.
+ */
+export function createCodeStream(
+  container: HTMLElement,
+  options: { language?: string; theme?: string; lineNumbers?: boolean } = {},
+): { push(chunk: string): void; flush(): void; destroy(): void } {
+  const language = options.language ?? "text";
+  const wrapper = document.createElement("div");
+  container.appendChild(wrapper);
+  let source = "";
+  let state: IncrementalState | undefined;
+  const render = (full: boolean) => {
+    const result = tokenizeIncremental(source, language, full ? undefined : state);
+    state = result.state;
+    const model: CodeModel = {
+      kind: "code", version: 1, metadata: options as Record<string, unknown>,
+      source, language, tokens: result.tokens, lines: source.split("\n"),
+    };
+    paintCode(wrapper, model, { ...options, fold: false, copy: false });
+  };
+  return {
+    push(chunk: string) { source += chunk; render(false); },
+    flush() { render(true); },
+    destroy() { wrapper.remove(); },
+  };
 }
 
 export const codeModule: ModuleDescriptor = {
@@ -105,7 +229,8 @@ export const codeModule: ModuleDescriptor = {
     const opts = (options ?? {}) as Record<string, unknown>;
     const lang = typeof opts.language === "string" ? opts.language : "text";
     const source = String(input ?? "");
-    const tokens = tokenize(source, lang);
+    const annotate = opts.annotate as ((token: CodeToken) => string | undefined) | undefined;
+    const tokens = tokenize(source, lang, annotate ? { annotate } : undefined);
     const lines = source.split("\n");
     return { kind: "code", version: 1, metadata: { ...opts }, source, language: lang, tokens, lines };
   },
@@ -143,7 +268,7 @@ export const codeModule: ModuleDescriptor = {
 register(codeModule);
 export default codeModule;
 
-export { tokenize, getGrammar, listLanguages } from "./tokenizer.js";
+export { tokenize, tokenizeIncremental, computeFoldRanges, getGrammar, listLanguages } from "./tokenizer.js";
 export type { CodeModel, CodeToken, LanguageGrammar, Theme } from "./types.js";
 export { getTheme, themes, themeToCss } from "./themes.js";
 export { codeModule as miniCode };
