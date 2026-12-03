@@ -92,7 +92,7 @@ export interface RenderTarget {
 
 export interface RenderHandle {
   id: string;
-  update(options?: unknown): void;
+  update(input?: unknown, options?: unknown): void;
   destroy(): void;
   export?(format: "html" | "svg" | "png" | "pdf" | "json"): Promise<Blob | string>;
 }

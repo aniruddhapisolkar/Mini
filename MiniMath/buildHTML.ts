@@ -1,7 +1,8 @@
 // MiniMath — HTML builder (KaTeX-inspired span-based output)
 
 import type { ParseNode, Expression } from "./nodes.js";
-import { greekLower, greekUpper } from "./symbols.js";
+import { sizeCommands } from "./symbols.js";
+import { buildMathML } from "./buildMathML.js";
 
 export interface BuildOptions {
   displayMode?: boolean;
@@ -24,15 +25,21 @@ const SIZE_CLASSES: Record<string, string> = {
   normalsize: "size5", large: "size6", Large: "size7", LARGE: "size8", huge: "size9", Huge: "size10",
 };
 
-export function buildHTML(expr: Expression, options: BuildOptions = {}): string {
+export function buildHTML(expr: Expression, options: BuildOptions = {}, latex?: string): string {
   const display = options.displayMode ?? false;
+  if (options.output === "mathml") return buildMathML(expr, display, latex);
   const parts = expr.map(n => renderNode(n, options, display)).join("");
   const cls = display ? "katex-display" : "katex";
-  return `<span class="${cls}"><span class="katex-mathml">…</span><span class="katex-html" aria-hidden="true">${parts}</span></span>`;
+  const includeMathML = options.output !== "html";
+  const mathml = includeMathML ? `<span class="katex-mathml" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px)">${buildMathML(expr, display, latex)}</span>` : "";
+  const source = latex === undefined ? "" : ` data-latex="${escapeHtml(latex)}"`;
+  const displayStyle = display ? ' style="display:block;text-align:center"' : "";
+  return `<span class="${cls}"${source}${displayStyle}>${mathml}<span class="katex-html"${includeMathML ? ' aria-hidden="true"' : ""}>${parts}</span></span>`;
 }
 
 function renderNode(node: any, opts: BuildOptions, display: boolean): string {
   if (!node) return "";
+  if (Array.isArray(node)) return node.map(n => renderNode(n, opts, display)).join("");
   const renderBody = (b: unknown): string =>
     Array.isArray(b) ? (b as Expression).map(n => renderNode(n, opts, display)).join("") : "";
   switch (node.type) {
@@ -51,8 +58,8 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       const txt = escapeHtml(String(node.text ?? node.name ?? ""));
       return `<span class="${big}">${txt}</span>`;
     }
-    case "bin": return `<span class="mbin">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text)}</span>`;
-    case "rel": return `<span class="mrel">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text)}</span>`;
+    case "bin": return `<span class="mbin" style="margin:0 0.18em">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text)}</span>`;
+    case "rel": return `<span class="mrel" style="margin:0 0.22em">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text)}</span>`;
     case "open": case "close": case "punct": case "inner": {
       const cls = node.type === "open" ? "mopen" : node.type === "close" ? "mclose" : node.type === "punct" ? "mpunct" : "minner";
       return `<span class="${cls}">${Array.isArray(node.body) ? renderBody(node.body) : escapeHtml(node.text ?? "")}</span>`;
@@ -60,15 +67,15 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
     case "genfrac": {
       const num = (node.numerator as Expression).map(n => renderNode(n, opts, display)).join("");
       const den = (node.denominator as Expression).map(n => renderNode(n, opts, display)).join("");
-      const bar = node.hasBarLine ? `<span class="frac-line"></span>` : "";
+      const bar = node.hasBarLine ? `<span class="frac-line" style="display:block;border-top:1px solid currentColor"></span>` : "";
       const left = node.leftDelim ? `<span class="mopen">${escapeHtml(node.leftDelim)}</span>` : "";
       const right = node.rightDelim ? `<span class="mclose">${escapeHtml(node.rightDelim)}</span>` : "";
-      return `<span class="mfrac">${left}<span class="vlist"><span class="vlist-t"><span class="vlist-r"><span class="vlist-l"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span></span></span></span>${bar}${right}</span>`;
+      return `<span class="mfrac" style="display:inline-flex;align-items:center;vertical-align:middle">${left}<span class="vlist" style="display:inline-flex;flex-direction:column;text-align:center;font-size:0.85em;padding:0 0.15em"><span class="frac-num">${num}</span>${bar}<span class="frac-den">${den}</span></span>${right}</span>`;
     }
     case "binom": {
       const num = (node.numerator as Expression).map(n => renderNode(n, opts, display)).join("");
       const den = (node.denominator as Expression).map(n => renderNode(n, opts, display)).join("");
-      return `<span class="mbinom"><span class="vlist"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span></span>`;
+      return `<span class="mbinom" style="display:inline-flex;align-items:center;vertical-align:middle"><span class="mopen" style="font-size:1.5em">(</span><span class="vlist" style="display:inline-flex;flex-direction:column;text-align:center;font-size:0.85em"><span class="frac-num">${num}</span><span class="frac-den">${den}</span></span><span class="mclose" style="font-size:1.5em">)</span></span>`;
     }
     case "sqrt": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
@@ -78,34 +85,37 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       if (idx && node.leftroot !== undefined) idxStyle += `margin-left:${-(node.leftroot as number) / 18}em;`;
       if (idx && node.uproot !== undefined) idxStyle += `vertical-align:${(node.uproot as number) / 18}em;`;
       const idxSpan = idx ? `<span class="sqrt-index"${idxStyle ? ` style="${idxStyle}"` : ""}>${idx}</span>` : "";
-      return `<span class="msqrt"><span class="sqrt-sign">√</span>${idxSpan}<span class="sqrt-body">${body}</span></span>`;
+      return `<span class="msqrt" style="display:inline-flex;align-items:baseline">${idxSpan}<span class="sqrt-sign">√</span><span class="sqrt-body" style="border-top:1px solid currentColor">${body}</span></span>`;
     }
     case "supsub": {
       const base = node.base ? renderNode(node.base, opts, display) : "";
-      const sup = node.sup ? `<span class="supsub sup">${(node.sup as Expression).map((n: any) => renderNode(n, opts, display)).join("")}</span>` : "";
-      const sub = node.sub ? `<span class="supsub sub">${(node.sub as Expression).map((n: any) => renderNode(n, opts, display)).join("")}</span>` : "";
-      return `<span class="msupsub">${base}${sup}${sub}</span>`;
+      const sup = node.sup ? renderBody(node.sup) : "";
+      const sub = node.sub ? renderBody(node.sub) : "";
+      const scripts = node.sup && node.sub
+        ? `<span style="display:inline-flex;flex-direction:column;vertical-align:middle;font-size:0.7em"><span class="supsub sup">${sup}</span><span class="supsub sub">${sub}</span></span>`
+        : node.sup ? `<sup class="supsub sup">${sup}</sup>` : node.sub ? `<sub class="supsub sub">${sub}</sub>` : "";
+      return `<span class="msupsub">${base}${scripts}</span>`;
     }
     case "accent": {
       const base = renderNode(node.base, opts, display);
       if (node.top) {
         const top = (node.top as any[]).map((n: any) => renderNode(n, opts, display)).join("");
-        return `<span class="moverset"><span class="accent-top">${top}</span><span class="accent-body">${base}</span></span>`;
+        return `<span class="moverset" style="display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle"><span class="accent-top" style="font-size:0.7em">${top}</span><span class="accent-body">${base}</span></span>`;
       }
       if (node.bottom) {
         const bottom = (node.bottom as any[]).map((n: any) => renderNode(n, opts, display)).join("");
-        return `<span class="munderset"><span class="accent-body">${base}</span><span class="accent-bottom">${bottom}</span></span>`;
+        return `<span class="munderset" style="display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle"><span class="accent-body">${base}</span><span class="accent-bottom" style="font-size:0.7em">${bottom}</span></span>`;
       }
       const acc = accentChar(node.label);
-      return `<span class="maccent"><span class="accent-body">${base}</span><span class="accent">${acc}</span></span>`;
+      return `<span class="maccent" style="position:relative;display:inline-block"><span class="accent-body">${base}</span><span class="accent" style="position:absolute;left:50%;top:-0.5em;transform:translateX(-50%)">${acc}</span></span>`;
     }
     case "overline": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
-      return `<span class="moverline"><span class="overline-line"></span><span class="overline-body">${body}</span></span>`;
+      return `<span class="moverline" style="text-decoration:overline"><span class="overline-body">${body}</span></span>`;
     }
     case "underline": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
-      return `<span class="munderline"><span class="underline-body">${body}</span><span class="underline-line"></span></span>`;
+      return `<span class="munderline" style="text-decoration:underline"><span class="underline-body">${body}</span></span>`;
     }
     case "overbrace": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
@@ -122,11 +132,12 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
     case "sizing": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
       const cls = SIZE_CLASSES[node.size] ?? "";
-      return `<span class="sizing ${cls}">${body}</span>`;
+      return `<span class="sizing ${cls}" style="font-size:${sizeCommands[node.size] ?? 1}em">${body}</span>`;
     }
     case "styling": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
-      return `<span class="math-${node.style}">${body}</span>`;
+      const fontStyles: Record<string, string> = { roman: "font-style:normal",mathrm: "font-style:normal", bold: "font-weight:bold", mathbf: "font-weight:bold", italic: "font-style:italic", sans: "font-family:sans-serif", mono: "font-family:monospace", caligraphic: "font-family:cursive", script: "font-family:cursive" };
+      return `<span class="math-${escapeHtml(node.style)}" style="${fontStyles[node.style] ?? ""}">${body}</span>`;
     }
     case "spacing": {
       if (node.width === Infinity) return `<span class="mspace hfill"></span>`;
@@ -216,17 +227,15 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
           const mc = (c as any[]).find(n => n && n.type === "multicolumn");
           if (mc && mc.align) alignChar = String(mc.align[0] ?? alignChar);
           const ta = alignChar === "l" ? "left" : alignChar === "r" ? "right" : "center";
-          return `<span class="cell" style="text-align:${ta}">${c.map((n: any) => renderNode(n, opts, display)).join("")}</span>`;
-        }).join(`<span class="align-sep"></span>`);
-        return `<span class="row">${cells}</span>`;
-      }).join(`<br/>`);
+          return `<span class="cell" style="display:table-cell;padding:0 0.25em;text-align:${ta}">${c.map((n: any) => renderNode(n, opts, display)).join("")}</span>`;
+        }).join("");
+        return `<span class="row" style="display:table-row">${cells}</span>`;
+      }).join("");
       const left = node.leftDelim ? `<span class="mopen">${escapeHtml(node.leftDelim)}</span>` : "";
       const right = node.rightDelim ? `<span class="mclose">${escapeHtml(node.rightDelim)}</span>` : "";
-      let tbodyStyle = "";
-      if (node.arraystretch && node.arraystretch !== 1) tbodyStyle = ` style="line-height:${(1.2 * node.arraystretch).toFixed(3)}"`;
       const cls = node.type === "cases" ? "mcases" : node.type === "matrix" ? "mmatrix" : "marray";
-      const sizeCls = node.envName === "smallmatrix" ? ` style="font-size:0.85em;vertical-align:middle"` : "";
-      return `<span class="${cls}">${left}<span class="tbody"${node.envName === "smallmatrix" ? sizeCls : tbodyStyle}>${rows}</span>${right}</span>`;
+      const tableStyle = node.envName === "smallmatrix" ? "font-size:0.85em;" : node.arraystretch && node.arraystretch !== 1 ? `line-height:${(1.2 * node.arraystretch).toFixed(3)};` : "";
+      return `<span class="${cls}" style="display:inline-flex;align-items:center;vertical-align:middle">${left}<span class="tbody" style="display:inline-table;${tableStyle}">${rows}</span>${right}</span>`;
     }
     case "leftright": {
       const body = (node.body as Expression).map(n => renderNode(n, opts, display)).join("");
@@ -254,7 +263,7 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       return `<span class="menclose" style="border:1px solid currentColor;padding:0 0.1em">${body}</span>`;
     }
     case "operatorname": {
-      const body = node.body ? (node.body as Expression).map(n => renderNode(n, opts, display)).join("") : escapeHtml(node.name ?? "");
+      const body = node.body ? (node.body as Expression).map(n => renderNode(n, opts, display)).join("") : "";
       return `<span class="mop">${escapeHtml(node.name ?? "")}${body}</span>`;
     }
     case "raisebox": {
@@ -310,5 +319,5 @@ function accentChar(label: string): string {
 }
 
 function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

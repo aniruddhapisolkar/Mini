@@ -1,15 +1,16 @@
 // MiniRender — TextMeasurer implementations (Phase 1, Jimbo)
 // Re-exports CanvasTextMeasurer and provides a DOM-based fallback.
 
-export { CanvasTextMeasurer } from "./index";
-export type { TextMeasurer } from "../core/interfaces";
+export { CanvasTextMeasurer } from "./index.js";
+export type { TextMeasurer } from "../core/interfaces.js";
 
 // DOM-based measurer (uses getBoundingClientRect on a hidden span)
 export class DomTextMeasurer {
-  measure(text: string, font: import("../core/types").FontSpec): import("../core/types").TextMetrics {
+  measure(text: string, font: import("../core/types.js").FontSpec): import("../core/types.js").TextMetrics {
     if (typeof document === "undefined") {
       // Fallback: approximate
-      return { width: text.length * font.size * 0.6, height: font.size * 1.2, ascent: font.size * 0.8, descent: font.size * 0.2, lineHeight: font.size * 1.2 };
+      const height = font.lineHeight ?? font.size * 1.2;
+      return { width: text.length * font.size * 0.6, height, ascent: height * 0.8, descent: height * 0.2, lineHeight: height };
     }
     const span = document.createElement("span");
     span.style.fontFamily = font.family;
@@ -27,15 +28,15 @@ export class DomTextMeasurer {
     return { width: rect.width, height, ascent: height * 0.8, descent: height * 0.2, lineHeight: height };
   }
 
-  measureRange(text: string, font: import("../core/types").FontSpec, start: number, end: number): import("../core/types").TextMetrics {
+  measureRange(text: string, font: import("../core/types.js").FontSpec, start: number, end: number): import("../core/types.js").TextMetrics {
     return this.measure(text.slice(start, end), font);
   }
 
-  lineHeight(font: import("../core/types").FontSpec): number {
+  lineHeight(font: import("../core/types.js").FontSpec): number {
     return font.lineHeight ?? font.size * 1.2;
   }
 
-  wrap(text: string, font: import("../core/types").FontSpec, maxWidth: number): string[] {
+  wrap(text: string, font: import("../core/types.js").FontSpec, maxWidth: number): string[] {
     const words = text.split(/(\s+)/);
     const lines: string[] = [];
     let current = "";

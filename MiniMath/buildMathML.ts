@@ -5,17 +5,19 @@ import type { ParseNode, Expression } from "./nodes.js";
 export function buildMathML(expr: Expression, displayMode = false, latex?: string): string {
   const inner = expr.map(n => mmlNode(n)).join("");
   const tag = "math";
-  return `<${tag} xmlns="http://www.w3.org/1998/Math/MathML" display="${displayMode ? "block" : "inline"}"><semantics>${inner}<annotation encoding="application/x-tex">${escapeXml(latex ?? "")}</annotation></semantics></${tag}>`;
+  return `<${tag} xmlns="http://www.w3.org/1998/Math/MathML" display="${displayMode ? "block" : "inline"}"><semantics><mrow>${inner}</mrow><annotation encoding="application/x-tex">${escapeXml(latex ?? "")}</annotation></semantics></${tag}>`;
 }
 
 function mmlNode(node: any): string {
   if (!node) return "";
+  if (Array.isArray(node)) return `<mrow>${node.map(mmlNode).join("")}</mrow>`;
   const renderBody = (b: unknown): string =>
     Array.isArray(b) ? (b as Expression).map(n => mmlNode(n)).join("") : "";
   switch (node.type) {
     case "ord": case "mathord": case "text":
       if (Array.isArray(node.body)) return `<mrow>${renderBody(node.body)}</mrow>`;
-      return `<mi>${escapeXml(String(node.text ?? ""))}</mi>`;
+      const tag = node.type === "text" ? "mtext" : /^\d+$/.test(String(node.text)) ? "mn" : "mi";
+      return `<${tag}>${escapeXml(String(node.text ?? ""))}</${tag}>`;
     case "operator":
       if (Array.isArray(node.body)) return `<mrow>${renderBody(node.body)}</mrow>`;
       return `<mo>${escapeXml(String(node.text ?? node.name ?? ""))}</mo>`;
@@ -25,7 +27,9 @@ function mmlNode(node: any): string {
     case "genfrac": {
       const num = (node.numerator as Expression).map(mmlNode).join("");
       const den = (node.denominator as Expression).map(mmlNode).join("");
-      return `<mfrac>${num ? `<mrow>${num}</mrow>` : ""}${den ? `<mrow>${den}</mrow>` : ""}</mfrac>`;
+      const fraction = `<mfrac${node.hasBarLine ? "" : ' linethickness="0"'}><mrow>${num}</mrow><mrow>${den}</mrow></mfrac>`;
+      if (node.leftDelim || node.rightDelim) return `<mrow>${node.leftDelim && node.leftDelim !== "." ? `<mo>${escapeXml(node.leftDelim)}</mo>` : ""}${fraction}${node.rightDelim && node.rightDelim !== "." ? `<mo>${escapeXml(node.rightDelim)}</mo>` : ""}</mrow>`;
+      return fraction;
     }
     case "binom": {
       const num = (node.numerator as Expression).map(mmlNode).join("");
@@ -41,7 +45,7 @@ function mmlNode(node: any): string {
       return `<msqrt><mrow>${body}</mrow></msqrt>`;
     }
     case "supsub": {
-      const base = node.base ? mmlNode(node.base) : "";
+      const base = node.base ? `<mrow>${mmlNode(node.base)}</mrow>` : "<mrow/>";
       if (node.sub && node.sup) {
         const sub = (node.sub as Expression).map(mmlNode).join("");
         const sup = (node.sup as Expression).map(mmlNode).join("");
@@ -59,6 +63,8 @@ function mmlNode(node: any): string {
     }
     case "accent": {
       const base = mmlNode(node.base);
+      if (node.top) return `<mover><mrow>${base}</mrow><mrow>${renderBody(node.top)}</mrow></mover>`;
+      if (node.bottom) return `<munder><mrow>${base}</mrow><mrow>${renderBody(node.bottom)}</mrow></munder>`;
       const accMap: Record<string, string> = { hat: "̂", vec: "→", bar: "¯", tilde: "̃" };
       return `<mover><mrow>${base}</mrow><mo>${accMap[node.label] ?? "̂"}</mo></mover>`;
     }
@@ -79,6 +85,13 @@ function mmlNode(node: any): string {
       return `<mrow>${body}</mrow>`;
     }
     case "spacing": return `<mspace width="${(node.width || 0)}em"/>`;
+    case "kern": return `<mspace width="${node.dimension || 0}em"/>`;
+    case "operatorname": return `<mrow><mo>${escapeXml(node.name ?? "")}</mo>${renderBody(node.body)}</mrow>`;
+    case "leftright":
+      return `<mrow>${node.left !== "." ? `<mo stretchy="true">${escapeXml(node.left)}</mo>` : ""}${renderBody(node.body)}${node.right !== "." ? `<mo stretchy="true">${escapeXml(node.right)}</mo>` : ""}</mrow>`;
+    case "left": case "right": case "middle":
+      return node.delim === "." ? "" : `<mo>${escapeXml(node.delim)}</mo>`;
+    case "delim": return `<mo>${escapeXml(node.text)}</mo>`;
     case "color": {
       const body = (node.body as Expression).map(mmlNode).join("");
       return `<mstyle mathcolor="${escapeXml(node.color)}"><mrow>${body}</mrow></mstyle>`;
@@ -98,10 +111,6 @@ function mmlNode(node: any): string {
     case "cancel": {
       const body = (node.body as Expression).map(mmlNode).join("");
       return `<menclose notation="updiagonalstrike"><mrow>${body}</mrow></menclose>`;
-    }
-    case "styling": {
-      const body = (node.body as Expression).map(mmlNode).join("");
-      return `<mstyle><mrow>${body}</mrow></mstyle>`;
     }
     case "includegraphics": {
       return `<mglyph src="${escapeXml(node.src ?? "")}"/>`;
@@ -131,5 +140,5 @@ function mmlNode(node: any): string {
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }

@@ -8,7 +8,6 @@ import { register } from "../MiniRender/core/registry.js";
 import { parseMarkdown, parseInlines } from "./parser.js";
 import type { TextDocument } from "./types.js";
 import { renderDocument } from "./render.js";
-import { sanitizeHtml } from "../MiniRender/text/index.js";
 
 interface TextModel extends SemanticModel {
   kind: "text";
@@ -21,10 +20,10 @@ export const textModule: ModuleDescriptor = {
   name: "MiniText",
   version: "0.1.0-phase2",
   capabilities: [
-    "render:html", "render:svg", "measure:intrinsic", "compose:embed",
+    "render:html", "measure:intrinsic", "compose:embed",
     "perf:stream", "perf:incremental", "a11y:aria", "a11y:keyboard", "a11y:screenreader",
   ],
-  supportedBackends: ["html", "svg"],
+  supportedBackends: ["html"],
   parse(input: unknown, options?: unknown): TextModel {
     const src = String(input ?? "");
     const opts = (options ?? {}) as Record<string, unknown>;
@@ -36,7 +35,8 @@ export const textModule: ModuleDescriptor = {
     const root: RenderNode = { id: "text-root", kind: "group", children: [] };
     const container = (ctx.container.element as HTMLElement);
 
-    const html = renderDocument(m.document, { sanitize: true, typography: false });
+    const renderOptions = { sanitize: true, typography: model.metadata?.typography === true };
+    const html = renderDocument(m.document, renderOptions);
     const wrapper = document.createElement("div");
     wrapper.className = "mini-text";
     wrapper.innerHTML = html;
@@ -48,7 +48,7 @@ export const textModule: ModuleDescriptor = {
       id: root.id,
       update(input) {
         const newModel = textModule.parse(input, model.metadata);
-        const newHtml = renderDocument((newModel as unknown as TextModel).document, { sanitize: true });
+        const newHtml = renderDocument((newModel as unknown as TextModel).document, renderOptions);
         // Incremental optimization: skip DOM write if unchanged
         if (newHtml === currentHtml) return;
         wrapper.innerHTML = newHtml;

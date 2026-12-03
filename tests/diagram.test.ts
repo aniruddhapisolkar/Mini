@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseDiagram, renderSVG } from "../MiniDiagram/index.js";
+import { parseDiagram, renderSVG, layout } from "../MiniDiagram/index.js";
 
 describe("MiniDiagram", () => {
   it("parses simple flowchart", () => {
@@ -23,6 +23,34 @@ describe("MiniDiagram", () => {
   it("handles edge labels", () => {
     const m = parseDiagram("graph TD\nA -->|yes| B");
     expect(m.edges[0].label).toBe("yes");
+  });
+});
+
+describe("MiniDiagram correctness regressions", () => {
+  it("preserves explicitly defined labels and shapes when a node is reused", () => {
+    const m = parseDiagram("graph TD\nA((Start)) --> B[[Middle]]\nB --> A");
+    expect(m.nodes.find(n => n.id === "A")).toMatchObject({ label: "Start", shape: "circle" });
+    expect(m.nodes.find(n => n.id === "B")).toMatchObject({ label: "Middle" });
+  });
+  it("lays out reverse directions without overlapping wide nodes", () => {
+    const m = parseDiagram("graph RL\nA[Very Long Node Label] --> B[Another Longer Node Label]");
+    layout(m);
+    const [a, b] = m.nodes;
+    expect(a!.x).toBeGreaterThan(b!.x + b!.w);
+    const vertical = parseDiagram("graph BT\nA --> B");
+    layout(vertical);
+    expect(vertical.nodes[0]!.y).toBeGreaterThan(vertical.nodes[1]!.y + vertical.nodes[1]!.h);
+  });
+  it("defines arrowheads in sequence and entity-relationship SVGs", () => {
+    expect(renderSVG(parseDiagram("sequenceDiagram\nA->>B: hi"))).toContain('<marker id="arrow"');
+    expect(renderSVG(parseDiagram("erDiagram\nA ||--o{ B : has"))).toContain('<marker id="arrow"');
+  });
+  it("renders a single positive slice as a full circle and preserves inline titles", () => {
+    const m = parseDiagram('pie title Pets\n"Dog" : 1\n"Cat" : 0');
+    expect(m.pie?.title).toBe("Pets");
+    const svg = renderSVG(m);
+    expect(svg.match(/ A 90 90 /g)).toHaveLength(2);
+    expect(renderSVG(parseDiagram('pie\n"Empty" : 0'))).not.toContain("<path");
   });
 });
 

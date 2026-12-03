@@ -84,4 +84,57 @@ describe("MiniText parser", () => {
     expect(html).toContain("<code");
     expect(html).toContain("foo()");
   });
+
+  it("preserves code block whitespace and literal backslash-n text", () => {
+    const markdown = "```text\nfirst\n\\n\nlast\n```";
+    const code = renderDocument(parseMarkdown(markdown)).replace(/<[^>]*>/g, "");
+    expect(code).toBe("first\n\\n\nlast\n");
+  });
+
+  it("resolves forward and collapsed references, with first definition winning", () => {
+    const html = renderDocument(parseMarkdown("[item][]\n\n[item]: first.md\n[item]: second.md"));
+    expect(html).toContain('<a href="first.md">item</a>');
+    expect(html).not.toContain("second.md");
+  });
+
+  it("does not collect link definitions from code blocks or paragraphs", () => {
+    const html = renderDocument(parseMarkdown("```\n[item]: example.md\n```\n\nParagraph\n[other]: another.md\n\n[item] [other]"));
+    expect(html).toContain("[item] [other]");
+    expect(html).not.toContain("<a ");
+  });
+
+  it("keeps malformed link definitions as text", () => {
+    const html = renderDocument(parseMarkdown('[item]: example.md "title" trailing'));
+    expect(html).toContain("[item]: example.md &quot;title&quot; trailing");
+  });
+
+  it("honors parse options inside link labels and task items", () => {
+    const html = renderDocument(parseMarkdown("[~~label~~](doc.md)\n\n- [x] done", { gfm: false, extensions: false }));
+    expect(html).toContain("~~label~~");
+    expect(html).toContain("[x] done");
+    expect(html).not.toContain("<del>");
+    expect(html).not.toContain("<input");
+  });
+
+  it("uses plain-text image descriptions for alt text", () => {
+    const html = renderDocument(parseMarkdown("![**a** `b` &amp; c](image.png)"));
+    expect(html).toContain('alt="a b &amp; c"');
+  });
+
+  it("keeps plain text paragraphs in nested tight lists", () => {
+    const html = renderDocument(parseMarkdown("- outer\n  - inner"));
+    expect(html).not.toContain("<p");
+    expect(html).toContain("outer");
+    expect(html).toContain("inner");
+  });
+
+  it("keeps GFM table columns aligned with escaped pipes and uneven rows", () => {
+    const doc = parseMarkdown("| a | b |\n|---|---|\n| one\\|two | three |\n| four |\n| five | six | seven |");
+    const table = doc.children[0];
+    expect(table?.type).toBe("table");
+    if (table?.type !== "table") throw new Error("Expected table");
+    expect(table.rows.map(row => row.length)).toEqual([2, 2, 2]);
+    expect(table.rows[0]?.[0]).toEqual([{ type: "text", value: "one|two" }]);
+    expect(table.rows[1]?.[1]).toEqual([]);
+  });
 });

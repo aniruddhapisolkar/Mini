@@ -15,8 +15,9 @@ export class Parser {
   private i: number = 0;
   private mode: "math" | "text";
   private options: { macros?: Record<string, string>; maxExpand?: number; throwOnError?: boolean; trust?: boolean | ((context: any) => boolean); arraystretch?: number };
-  private macros: Record<string, { params: number; body: N.Expression }> = {};
+  private macros: Record<string, { params: number; body: N.Expression }> = Object.create(null);
   private expanded: number = 0;
+  private suppressScripts = false;
   // \leftroot / \uproot shifts to apply to the next \sqrt
   private rootLeftShift: number | undefined;
   private rootUpShift: number | undefined;
@@ -57,16 +58,16 @@ export class Parser {
       const n = this.parseUnary();
       if (n) nodes.push(n);
       // TeX infix fraction commands: everything to the left in this group
-      // becomes the numerator, the next atom is the denominator.
+      // becomes the numerator; the rest of the group is the denominator.
       const p = this.peek();
       if (p.type === "command" && INFIX_FRACTIONS.has(p.value)) {
-        nodes = [this.parseInfixFraction(nodes)];
+        nodes = [this.parseInfixFraction(nodes, terminator)];
       }
     }
     return nodes;
   }
 
-  private parseInfixFraction(numerator: N.Expression): N.ParseNode {
+  private parseInfixFraction(numerator: N.Expression, terminator?: Set<string>): N.ParseNode {
     const infix = this.next().value;
     let leftDelim: string | null = null;
     let rightDelim: string | null = null;
@@ -84,9 +85,8 @@ export class Parser {
       rightDelim = this.parseDelimiter();
       if (infix === "abovewithdelims") ruleThickness = this.parseDimension();
     }
-    const denNode = this.parseUnary();
-    const denominator: N.Expression = denNode ? [denNode] : [];
-    return this.parseSupSub({ type: "genfrac", mode: this.mode, numerator, denominator, hasBarLine, leftDelim, rightDelim, ruleThickness } as N.ParseNode);
+    const denominator = this.parseExpression(terminator);
+    return { type: "genfrac", mode: this.mode, numerator, denominator, hasBarLine, leftDelim, rightDelim, ruleThickness } as N.ParseNode;
   }
 
   private isTerminator(t?: Set<string>): boolean {
@@ -104,7 +104,11 @@ export class Parser {
 
   private parseUnary(): N.ParseNode | null {
     const t = this.peek();
-    if (t.type === "space") { this.next(); return { type: "spacing", mode: this.mode, width: 0 } as any; }
+    if (t.type === "space") {
+      this.next();
+      if (this.mode === "text") return { type: "text", mode: "text", text: t.value };
+      return { type: "spacing", mode: this.mode, width: 0 };
+    }
     if (t.type === "group_open") {
       this.next();
       const inner = this.parseExpression();
@@ -120,9 +124,13 @@ export class Parser {
     if (t.type === "text") {
       const ch = t.value;
       this.next();
-      const node: N.ParseNode = this.mode === "text"
-        ? { type: "text", mode: "text", text: ch }
-        : { type: "mathord", mode: "math", text: ch };
+      const atomType = this.mode === "text" ? "text" :
+        "+-*".includes(ch) ? "bin" :
+        "=<>".includes(ch) ? "rel" :
+        "([{".includes(ch) ? "open" :
+        ")]}".includes(ch) ? "close" :
+        ",;".includes(ch) ? "punct" : "mathord";
+      const node: N.ParseNode = { type: atomType, mode: this.mode, text: ch };
       return this.parseSupSub(node);
     }
     if (t.type === "command") {
@@ -156,6 +164,7 @@ export class Parser {
 
     // user-defined macros shadow builtins
     if (name !== "def" && name !== "newcommand" && name !== "renewcommand" && name !== "providecommand" && name !== "gdef" && name !== "xdef" && this.macros[name]) {
+      if (this.expanded++ >= (this.options.maxExpand ?? 1000)) throw new ParseError("Max expansion exceeded");
       const macro = this.macros[name]!;
       const args: N.Expression[] = [];
       for (let i = 0; i < macro.params; i++) {
@@ -293,15 +302,11 @@ export class Parser {
     if (name === "left") {
       const delim = this.parseDelimiter();
       const inner: N.Expression = [];
-      let depth = 0;
       // tallness estimated after parsing; placeholder size 1.2
       const sizeEst = 1.2;
       while (true) {
-        if (this.peek().type === "eof") break;
-        if (this.peek().type === "command" && this.peek().value === "right" && depth === 0) break;
-        if (this.peek().type === "command" && this.peek().value === "left") depth++;
-        if (this.peek().type === "command" && this.peek().value === "right") depth--;
-        if (this.peek().type === "command" && this.peek().value === "middle" && depth === 0) {
+        if (this.isTerminator() && !(this.peek().type === "command" && this.peek().value === "middle")) break;
+        if (this.peek().type === "command" && this.peek().value === "middle") {
           this.next();
           const md = this.parseDelimiter();
           inner.push({ type: "middle", mode: this.mode, delim: md, size: sizeEst } as N.ParseNode);
@@ -312,11 +317,8 @@ export class Parser {
       }
       const tall = countTall(inner);
       const size = 1 + 0.12 * Math.min(tall, 8);
-      let rightDelim = ".";
-      if (this.peek().type === "command" && this.peek().value === "right") {
-        this.next();
-        rightDelim = this.parseDelimiter();
-      }
+      this.expect("command", "right");
+      const rightDelim = this.parseDelimiter();
       return this.parseSupSub({ type: "leftright", mode: this.mode, left: delim, right: rightDelim, body: inner, size } as N.ParseNode);
     }
     if (name === "right") {
@@ -562,7 +564,7 @@ export class Parser {
       }
       return this.parseSupSub({ type: "includegraphics", mode: this.mode, src, opts, imgOpts: parseGraphicsOpts(opts) } as N.ParseNode);
     }
-    if (name === "colorbox" || name === "fcolorbox") {
+    if (name === "colorbox") {
       let color = "";
       if (this.peek().type === "group_open") {
         this.next();
@@ -571,10 +573,7 @@ export class Parser {
         color = inner.map(n => (n as any).text ?? "").join("");
       }
       const body = this.parseGroupOrAtom();
-      if (name === "colorbox") {
-        return this.parseSupSub({ type: "colorbox", mode: this.mode, color, body: Array.isArray(body) ? body : [body] } as any);
-      }
-      return this.parseSupSub({ type: "boxed", mode: this.mode, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
+      return this.parseSupSub({ type: "colorbox", mode: this.mode, color, body } as N.ParseNode);
     }
     if (name === "boxed" || name === "fbox" || name === "framebox") {
       const body = this.parseGroupOrAtom();
@@ -780,7 +779,7 @@ export class Parser {
     }
     if (name === "mathclap" || name === "mathllap" || name === "mathrlap") {
       const body = this.parseGroupOrAtom();
-      return this.parseSupSub(Array.isArray(body) ? (body.length ? body[0]! : { type: "mathord", mode: this.mode, text: "" } as N.ParseNode) : body);
+      return this.parseSupSub({ type: "group", mode: this.mode, body });
     }
     if (name === "substack") {
       const body = this.parseGroupOrAtom();
@@ -797,9 +796,9 @@ export class Parser {
       const t = Array.isArray(top) ? top : [top];
       const b = Array.isArray(base) ? base : [base];
       if (name === "overset") {
-        return this.parseSupSub({ type: "accent", mode: this.mode, label: "overset", base: b[0] ?? { type: "mathord", mode: this.mode, text: "" } as N.ParseNode, top: t } as any);
+        return this.parseSupSub({ type: "accent", mode: this.mode, label: "overset", base: { type: "group", mode: this.mode, body: b }, top: t } as N.ParseNode);
       }
-      return this.parseSupSub({ type: "accent", mode: this.mode, label: "underset", base: b[0] ?? { type: "mathord", mode: this.mode, text: "" } as N.ParseNode, bottom: t } as any);
+      return this.parseSupSub({ type: "accent", mode: this.mode, label: "underset", base: { type: "group", mode: this.mode, body: b }, bottom: t } as N.ParseNode);
     }
     if (name === "underleftrightarrow" || name === "overleftharpoon" || name === "overrightharpoon" || name === "overleftarrow" ) {
       const base = this.parseGroupOrAtom();
@@ -1041,12 +1040,12 @@ export class Parser {
         vmatrix: ["|", "|"], Vmatrix: ["‖", "‖"], Bmatrix: ["{", "}"],
         smallmatrix: [null, null],
       };
-      const [l, r] = delimMap[envName] ?? [null, null];
+      const [l, r] = delimMap[envNameNorm] ?? [null, null];
       return { type: "matrix", mode: this.mode, envName: envNameNorm, body: rows, leftDelim: l, rightDelim: r, arraystretch: this.options.arraystretch } as N.ParseNode;
     }
     if (envName === "cases" || envName === "dcases" || envName === "rcases") {
       const rows = this.parseArrayRows(envName);
-      return { type: "cases", mode: this.mode, envName, body: rows, arraystretch: this.options.arraystretch } as N.ParseNode;
+      return { type: "cases", mode: this.mode, envName, body: rows, ...(envName === "rcases" ? { rightDelim: "}" } : { leftDelim: "{" }), arraystretch: this.options.arraystretch } as N.ParseNode;
     }
     if (envName === "aligned" || envName === "gathered" || envName === "align" || envName === "align*" || envName === "eqnarray" || envName === "split" || envName === "flalign" || envName === "flalign*" || envName === "multline" || envName === "subarray" || envName === "multline*" || envName === "equation" || envName === "equation*" || envName === "gather" || envName === "gather*") {
       const rows = this.parseArrayRows(envName);
@@ -1065,7 +1064,7 @@ export class Parser {
     const rows: N.Expression[] = [];
     let currentRow: N.Expression = [];
     let currentCell: N.Expression = [];
-    const flushCell = () => { if (currentCell.length) currentRow.push({ type: "group", mode: this.mode, body: currentCell } as any); currentCell = []; };
+    const flushCell = () => { currentRow.push({ type: "group", mode: this.mode, body: currentCell }); currentCell = []; };
     const flushRow = () => { flushCell(); rows.push(currentRow); currentRow = []; };
     while (true) {
       const p = this.peek();
@@ -1085,7 +1084,7 @@ export class Parser {
       if (n) currentCell.push(n);
     }
     if (currentCell.length || currentRow.length) flushRow();
-    if (this.peek().type === "end") this.next();
+    this.expect("end", envName);
     return rows;
   }
 
@@ -1094,46 +1093,55 @@ export class Parser {
   private parseExpressionUntilEnd(envName: string): N.Expression {
     const nodes: N.ParseNode[] = [];
     while (!(this.peek().type === "end" && this.peek().value === envName)) {
-      if (this.peek().type === "eof") break;
+      if (this.peek().type === "eof" || this.peek().type === "end") break;
       const n = this.parseUnary();
       if (n) nodes.push(n);
     }
-    if (this.peek().type === "end") this.next();
+    this.expect("end", envName);
     return nodes;
   }
 
-  private parseGroupOrAtom(): N.Expression | N.ParseNode {
+  private parseGroupOrAtom(): N.Expression {
+    while (this.peek().type === "space") this.next();
     if (this.peek().type === "group_open") {
       this.next();
+      const old = this.suppressScripts;
+      this.suppressScripts = false;
       const inner = this.parseExpression();
+      this.suppressScripts = old;
       this.expect("group_close");
       return inner;
     }
+    if (this.isTerminator()) throw new ParseError("Expected an argument", this.peek().loc);
+    const old = this.suppressScripts;
+    this.suppressScripts = true;
     const n = this.parseUnary();
-    return n ?? [];
-  }
-
-  private parseSupSubBody(): N.Expression {
-    if (this.peek().type === "group_open") {
-      this.next();
-      const inner = this.parseExpression();
-      this.expect("group_close");
-      return inner;
-    }
-    const n = this.parseUnary();
+    this.suppressScripts = old;
     return n ? [n] : [];
   }
 
+  private parseSupSubBody(): N.Expression {
+    return this.parseGroupOrAtom();
+  }
+
   private parseSupSub(node: N.ParseNode): N.ParseNode {
+    if (this.suppressScripts) return node;
     // handle ^ and _ following
     let sup: N.Expression | undefined;
     let sub: N.Expression | undefined;
-    while (this.peek().type === "sup" || this.peek().type === "sub") {
+    while (true) {
+      let spaces = 0;
+      if (this.mode === "math") while (this.peek(spaces).type === "space") spaces++;
+      const token = this.peek(spaces);
+      if (token.type !== "sup" && token.type !== "sub") break;
+      this.i += spaces;
       if (this.peek().type === "sup") {
+        if (sup) throw new ParseError("Double superscript", this.peek().loc);
         this.next();
         const body = this.parseSupSubBody();
         sup = body;
       } else {
+        if (sub) throw new ParseError("Double subscript", this.peek().loc);
         this.next();
         const body = this.parseSupSubBody();
         sub = body;
@@ -1146,6 +1154,7 @@ export class Parser {
   }
 
   private parseDelimiter(): string {
+    while (this.peek().type === "space") this.next();
     const t = this.peek();
     if (t.type === "text" || t.type === "command") {
       // command like \lbrace
@@ -1184,7 +1193,7 @@ export class Parser {
         if ((n as any)?.type === "macroparam") {
           const idx = (parseInt(String((n as any).index), 10) || 1) - 1;
           const arg = args[idx] ?? [];
-          for (const a of arg) out.push(this.expandNode(a, args));
+        for (const a of arg) out.push(a);
         } else {
           out.push(this.expandNode(n, args));
         }

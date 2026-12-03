@@ -2,6 +2,41 @@ import { describe, it, expect } from "vitest";
 import chartModule from "../MiniChart/index";
 import tableModule from "../MiniTable/index";
 
+describe("Chart and table regression checks", () => {
+  it("defaults mixed datasets to the rendered bar type", () => {
+    const model = chartModule.parse({ datasets: [{ label: "Data", data: [1] }] }, { type: "mixed" });
+    expect((model as any).datasets[0].type).toBe("bar");
+  });
+
+  it("rejects non-finite chart values and invalid dimensions", () => {
+    expect(() => chartModule.parse({ datasets: [{ data: [NaN] }] })).toThrow();
+    expect(() => chartModule.parse({}, { width: 0 })).toThrow();
+    expect(() => chartModule.parse({}, { type: "doughnut", donutRatio: 2 })).toThrow();
+  });
+
+  it("rejects unusable table row and page sizes", () => {
+    expect(() => tableModule.parse({}, { pageSize: 0 })).toThrow();
+    expect(() => tableModule.parse({}, { pageSize: 1.5 })).toThrow();
+    expect(() => tableModule.parse({}, { rowHeight: 0 })).toThrow();
+  });
+
+  it("does not mutate the caller's table columns or cell values", () => {
+    const input = { columns: [{ id: "name", width: 100, header: "Name" }], rows: [{ id: "1", cells: { name: "Alice" } }] };
+    const model = tableModule.parse(input) as any;
+    model.columns[0].width = 200;
+    model.rows[0].cells.name = "Bob";
+    expect(input.columns[0]!.width).toBe(100);
+    expect(input.rows[0]!.cells.name).toBe("Alice");
+  });
+
+  it("keeps non-reordered columns when measuring a partial or duplicated column order", () => {
+    const model = tableModule.parse({
+      columns: [{ id: "a", width: 100 }, { id: "b", width: 200 }],
+    }, { columnOrder: ["b", "b"] });
+    expect(tableModule.measure!(model, {} as any).intrinsic.width).toBe(300);
+  });
+});
+
 describe("MiniChart", () => {
   it("parses bar chart data", () => {
     const model = chartModule.parse({ labels: ["A", "B"], datasets: [{ label: "D1", data: [10, 20] }] }, { type: "bar" });

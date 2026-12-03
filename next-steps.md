@@ -2,7 +2,7 @@
 
 Reference for follow-up agents. This file lists ONLY what is not done yet.
 
-State as of latest main: 290 tests passing, typecheck clean, zero runtime dependencies (verified), ~236K bundled (tree-shakeable). All 6 modules implemented. CommonMark spec: 557/652 (85.4%). Licensing audit complete (THIRD_PARTY_NOTICES.md).
+State after the quality audit: typecheck and test suite pass; zero runtime dependencies. All six modules have working implementations with remaining gaps below. CommonMark spec: 628/652 (96.3%) in the normalized, pure CommonMark test mode (extensions off, trusted fixture HTML passed through). See THIRD_PARTY_NOTICES.md for unresolved asset provenance and release review.
 
 ## 1. MiniMath (Alice) — KaTeX parity (highest priority)
 
@@ -80,17 +80,13 @@ State as of latest main: 290 tests passing, typecheck clean, zero runtime depend
 
 ## 3. MiniText (Jimbo) — CommonMark spec compliance
 
-### Current: 557/652 (85.4%)
+### Current: 628/652 (96.3%) in the pure CommonMark conformance harness
 ### Missing
-- Links: destination/title edge cases (~26 failing examples)
-- Link reference definitions: 13/27 (multi-line titles, angle destinations, defs inside containers)
-- Raw HTML inline+blocks: 16/20 (script/style content deliberately dropped by sanitizer — documented security deviation)
-- List items: 41/48 (loose/tight and content-indent corners)
-- Lists: 18/26
-- Code spans: 21/22
-- Fenced/indented code blocks edge cases (also: harness cannot verify highlighted output — normalize strips color spans)
-- Autolinks: 12/19
-- Images: 13/22
+- Links: 81/90 (destination and title edge cases).
+- List items: 43/48 (content indentation and lazy continuation).
+- Lists: 21/26 (loose/tight nesting).
+- Block quotes: 23/25; autolinks: 18/19; setext headings: 26/27; HTML blocks: 43/44.
+- Default sanitized mode intentionally differs from trusted raw-HTML conformance mode.
 - Math inline (cross-module)
 - Streaming rendering (interface done, implementation partial)
 - Incremental rendering (partial)
@@ -146,7 +142,7 @@ State as of latest main: 290 tests passing, typecheck clean, zero runtime depend
 
 ## 8. Size optimization
 
-- Current: 236K bundled total (tree-shakeable).
+- Current: approximately 185 KB for the full minified ESM bundle; selective bundles are measured separately by `npm run build:bundle`.
 - Target: reduce further via lazy loading of diagram types, language grammars, chart types.
 - Lazy diagram type registration for MiniDiagram.
 - Font subsetting for MiniMath (only if KaTeX fonts are bundled).
@@ -155,7 +151,7 @@ State as of latest main: 290 tests passing, typecheck clean, zero runtime depend
 ## 9. Speed optimization
 
 - Benchmarks exist (npm run bench) but not executed in CI.
-- MiniText parse: 266K ops/sec (small docs).
+- Latest local benchmark run completed; establish controlled before/after and upstream comparisons before drawing performance conclusions.
 - Need: benchmark execution in CI, profiling, optimization of hot paths.
 
 ## 10. Documentation
@@ -164,7 +160,7 @@ State as of latest main: 290 tests passing, typecheck clean, zero runtime depend
 
 ## 11. Testing
 
-- 290 tests passing (10 test files); CommonMark spec harness at 557/652.
+- CommonMark harness still has 24 failing examples; test coverage does not establish complete compatibility or browser rendering fidelity.
 - Need: KaTeX compatibility tests against KaTeX test corpus.
 - Cross-module integration tests (beyond registration).
 - Visual regression tests.
@@ -172,13 +168,13 @@ State as of latest main: 290 tests passing, typecheck clean, zero runtime depend
 
 ## 12. Licensing
 
-- Audit complete (2026-12-02, repository audit): no third-party assets bundled, zero runtime dependencies verified, MiniCode uses original regex grammars. See THIRD_PARTY_NOTICES.md.
+- Verify provenance of the HTML entity table and review redistribution notices for the CommonMark fixture corpus before release. See THIRD_PARTY_NOTICES.md.
 - Re-audit required if fonts, WASM binaries, or vendored grammars are ever added.
 
 ## Priority order for next agents
 
 1. MiniMath KaTeX parity remainder (CD diagrams, font metrics, delimiter sizing) — most impactful for correctness.
-2. MiniText CommonMark compliance — 557/652 → 652/652 (links, ref defs, list corners).
+2. MiniText CommonMark compliance — 628/652 → 652/652 (particularly links, lists, and block quotes).
 3. Full MiniDiagram diagram types (git graphs, timeline, kanban, sankey, etc.).
 4. MiniChart/MiniTable features (animations, keyboard nav, import/export, pinning).
 5. MiniRender completion (WebGL, events, export, accessibility).

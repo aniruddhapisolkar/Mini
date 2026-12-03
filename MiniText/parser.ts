@@ -97,7 +97,7 @@ function decodeEntity(s: string): string {
 }
 
 // Inline parser: returns list of InlineNode
-export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAULT_OPTS, refs: Map<string, LinkReference> = new Map()): InlineNode[] {
+export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAULT_OPTS, refs: Map<string, LinkReference> = new Map(), insideLink = false): InlineNode[] {
   const out: Array<InlineNode | DelimRun> = [];
   let i = 0;
   const n = text.length;
@@ -164,14 +164,14 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
     // autolink <...>
     if (ch === "<") {
       // email or url
-      const m = text.slice(i).match(/^<([a-zA-Z][a-zA-Z0-9+.\-]*:[^\s<>]+)>/);
+      const m = text.slice(i).match(/^<([a-zA-Z][a-zA-Z0-9+.\-]{1,31}:[^\u0000-\u0020\u007f<>]*)>/);
       if (m) {
         flushBuf();
         out.push({ type: "autolink", href: m[1]!, isEmail: false });
         i += m[0]!.length;
         continue;
       }
-      const m2 = text.slice(i).match(/^<([^\s<>]+@[^\s<>]+)>/);
+      const m2 = text.slice(i).match(/^<([a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>/);
       if (m2) {
         flushBuf();
         out.push({ type: "autolink", href: "mailto:" + m2[1], isEmail: true });
@@ -194,7 +194,7 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
 
     // image ![alt](url "title") or reference
     if (ch === "!" && text[i + 1] === "[") {
-      const res = parseLinkOrImage(text, i + 1, true, refs);
+      const res = parseLinkOrImage(text, i + 1, true, opts, refs);
       if (res) {
         flushBuf();
         out.push(res.node as InlineNode);
@@ -215,7 +215,7 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
           continue;
         }
       }
-      const res = parseLinkOrImage(text, i, false, refs);
+      const res = parseLinkOrImage(text, i, false, opts, refs);
       if (res) {
         flushBuf();
         out.push(res.node as InlineNode);
@@ -227,22 +227,22 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
     // emphasis / strong / strikethrough / extensions
     // strikethrough ~~
     if (opts.gfm && ch === "~" && text[i + 1] === "~") {
-      const res = parseDelimited(text, i, "~~", (inner) => ({ type: "strikethrough", children: parseInlines(inner, opts, refs) }));
+      const res = parseDelimited(text, i, "~~", (inner) => ({ type: "strikethrough", children: parseInlines(inner, opts, refs, insideLink) }));
       if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
     }
     // highlight == (extension)
     if (opts.extensions && ch === "=" && text[i + 1] === "=") {
-      const res = parseDelimited(text, i, "==", (inner) => ({ type: "highlight", children: parseInlines(inner, opts, refs) }));
+      const res = parseDelimited(text, i, "==", (inner) => ({ type: "highlight", children: parseInlines(inner, opts, refs, insideLink) }));
       if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
     }
     // superscript ^ (extension)
     if (opts.extensions && ch === "^") {
-      const res = parseDelimited(text, i, "^", (inner) => ({ type: "superscript", children: parseInlines(inner, opts, refs) }), true);
+      const res = parseDelimited(text, i, "^", (inner) => ({ type: "superscript", children: parseInlines(inner, opts, refs, insideLink) }), true);
       if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
     }
     // subscript ~ (extension) — single ~ not ~~
     if (opts.extensions && ch === "~" && text[i + 1] !== "~") {
-      const res = parseDelimited(text, i, "~", (inner) => ({ type: "subscript", children: parseInlines(inner, opts, refs) }), true);
+      const res = parseDelimited(text, i, "~", (inner) => ({ type: "subscript", children: parseInlines(inner, opts, refs, insideLink) }), true);
       if (res) { flushBuf(); out.push(res.node); i = res.end; continue; }
     }
 
@@ -256,11 +256,6 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
       const rightFlanking = !isWsChar(prev) && (!isPunctChar(prev) || isWsChar(next) || isPunctChar(next));
       let canOpen = leftFlanking && (ch === "*" || !rightFlanking || isPunctChar(prev));
       let canClose = rightFlanking && (ch === "*" || !leftFlanking || isPunctChar(next));
-      if (ch === "_" && leftFlanking && rightFlanking) {
-        // intraword underscores can neither open nor close
-        canOpen = false;
-        canClose = false;
-      }
       if (canOpen || canClose) {
         flushBuf();
         out.push({ __delim: true, ch, count: runLen, canOpen, canClose });
@@ -283,15 +278,15 @@ export function parseInlines(text: string, opts: Required<ParseOptions> = DEFAUL
     }
 
     // GFM bare autolink (URL)
-    if (opts.gfm) {
-      const autoUrl = text.slice(i).match(/^(https?:\/\/[^\s<]+[^\s<.,:;!?)])(?=[\s)]|$)/);
+    if (opts.gfm && !insideLink && (i === 0 || !/[a-zA-Z0-9._%+-]/.test(text[i - 1]!))) {
+      const autoUrl = ch === "h" ? text.slice(i).match(/^(https?:\/\/[^\s<]+[^\s<.,:;!?)])(?=[\s)]|$)/) : null;
       if (autoUrl && autoUrl[1]) {
         flushBuf();
         out.push({ type: "autolink", href: autoUrl[1], isEmail: false });
         i += autoUrl[1].length;
         continue;
       }
-      const autoEmail = text.slice(i).match(/^([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+      const autoEmail = ch && /[a-zA-Z0-9._%+-]/.test(ch) ? text.slice(i).match(/^([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/) : null;
       if (autoEmail && autoEmail[1]) {
         flushBuf();
         out.push({ type: "autolink", href: "mailto:" + autoEmail[1], isEmail: true });
@@ -350,7 +345,7 @@ interface DelimRun {
 }
 
 const isWsChar = (c: string) => c === "" || /\s/.test(c);
-const isPunctChar = (c: string) => c !== "" && !/\s/.test(c) && !/[A-Za-z0-9]/.test(c);
+const isPunctChar = (c: string) => /[\p{P}\p{S}]/u.test(c);
 
 function isDelimRun(t: InlineNode | DelimRun): t is DelimRun {
   return (t as DelimRun).__delim === true;
@@ -375,12 +370,12 @@ function processEmphasisTokens(tokens: Array<InlineNode | DelimRun>): InlineNode
       const opener = tokens[j]!;
       if (!isDelimRun(opener) || opener.ch !== closer.ch || !opener.canOpen) continue;
       // multiple-of-3 rule
-      const incompatible = (opener.count + closer.count) % 3 === 0 &&
+      const incompatible = (opener.canClose || closer.canOpen) && (opener.count + closer.count) % 3 === 0 &&
         !(opener.count % 3 === 0 && closer.count % 3 === 0);
       if (!incompatible) { openerIdx = j; break; }
     }
     if (openerIdx === -1) {
-      openersBottom.set(key, i - 1);
+      openersBottom.set(key, Math.max(0, i - 1));
       if (!closer.canOpen) {
         // cannot open either: literal text
         tokens.splice(i, 1, { type: "text", value: closer.ch.repeat(closer.count) });
@@ -390,6 +385,8 @@ function processEmphasisTokens(tokens: Array<InlineNode | DelimRun>): InlineNode
     }
     const opener = tokens[openerIdx] as DelimRun;
     const inner = tokens.splice(openerIdx + 1, i - openerIdx - 1).map(toInline);
+    // Splicing changes token indexes, invalidating cached search boundaries.
+    openersBottom.clear();
     const take = Math.min(2, opener.count, closer.count);
     const node: InlineNode = take === 2
       ? { type: "strong", children: inner }
@@ -565,6 +562,7 @@ function parseLinkOrImage(
   text: string,
   start: number,
   isImage: boolean,
+  opts: Required<ParseOptions>,
   refs: Map<string, LinkReference>
 ): { node: InlineNode; end: number } | null {
   // start at '[' (or already past ! for image? We pass index of '[')
@@ -584,9 +582,11 @@ function parseLinkOrImage(
     const dest = parseLinkDestination(content);
     if (!dest) return null;
     const { url, title } = dest;
-    const children = parseInlines(label, DEFAULT_OPTS, refs);
+    const children = parseInlines(label, opts, refs, !isImage);
+    if (!isImage && containsLink(children)) return null;
+    const alt = isImage ? inlineToText(children) : "";
     const node: InlineNode = isImage
-      ? (title !== undefined ? { type: "image", src: url, alt: label, title } : { type: "image", src: url, alt: label })
+      ? (title !== undefined ? { type: "image", src: url, alt, title } : { type: "image", src: url, alt })
       : (title !== undefined ? { type: "link", href: url, title, children } : { type: "link", href: url, children });
     return { node, end: paren.close + 1 };
   }
@@ -598,7 +598,7 @@ function parseLinkOrImage(
   if (idx < n && text[idx] === "[") {
     const r2 = matchBalanced(text, idx, "[", "]");
     if (!r2) return null;
-    refLabel = text.slice(idx + 1, r2.close);
+    refLabel = text.slice(idx + 1, r2.close) || label;
     idx = r2.close + 1;
   } else {
     // shortcut reference: only if no ( follows; idx stays after first bracket
@@ -611,11 +611,18 @@ function parseLinkOrImage(
     // could be a link ref definition not yet... try case-insensitive search already in map
     return null;
   }
-  const children = parseInlines(label, DEFAULT_OPTS, refs);
+  const children = parseInlines(label, opts, refs, !isImage);
+  if (!isImage && containsLink(children)) return null;
+  const alt = isImage ? inlineToText(children) : "";
   const node: InlineNode = isImage
-    ? (ref.title !== undefined ? { type: "image", src: ref.url, alt: label, title: ref.title } : { type: "image", src: ref.url, alt: label })
+    ? (ref.title !== undefined ? { type: "image", src: ref.url, alt, title: ref.title } : { type: "image", src: ref.url, alt })
     : (ref.title !== undefined ? { type: "link", href: ref.url, title: ref.title, children } : { type: "link", href: ref.url, children });
   return { node, end: idx };
+}
+
+function containsLink(nodes: InlineNode[]): boolean {
+  return nodes.some(node => node.type === "link" || node.type === "autolink" ||
+    ("children" in node && containsLink(node.children)));
 }
 
 function matchBalanced(text: string, start: number, open: string, close: string): { close: number } | null {
@@ -625,6 +632,20 @@ function matchBalanced(text: string, start: number, open: string, close: string)
   while (i < text.length) {
     const ch = text[i];
     if (ch === "\\") { i += 2; continue; }
+    if (ch === "`") {
+      let runEnd = i + 1;
+      while (text[runEnd] === "`") runEnd++;
+      const length = runEnd - i;
+      let j = runEnd;
+      while ((j = text.indexOf("`", j)) !== -1) {
+        let end = j + 1;
+        while (text[end] === "`") end++;
+        if (end - j === length) { i = end; break; }
+        j = end;
+      }
+      if (j !== -1) continue;
+      i = runEnd; continue;
+    }
     if (ch === open) depth++;
     else if (ch === close) {
       depth--;
@@ -659,10 +680,17 @@ function parseLinkDestination(content: string): { url: string; title?: string } 
   let title: string | undefined;
   // handle angle-bracketed url
   if (content.startsWith("<")) {
-    const end = content.indexOf(">");
-    if (end === -1) return null;
+    let end = 1;
+    while (end < content.length && content[end] !== ">") {
+      if (content[end] === "\\" && /[<>\\]/.test(content[end + 1] ?? "")) { end += 2; continue; }
+      if (content[end] === "<" || content[end] === "\n") return null;
+      end++;
+    }
+    if (end >= content.length) return null;
     url = unescapeAndDecode(content.slice(1, end));
-    const rest = content.slice(end + 1).trim();
+    const suffix = content.slice(end + 1);
+    if (suffix && !/^\s/.test(suffix)) return null;
+    const rest = suffix.trim();
     if (rest) {
       const t = extractTitle(rest);
       if (t === null) return null;
@@ -671,7 +699,8 @@ function parseLinkDestination(content: string): { url: string; title?: string } 
     return title !== undefined ? { url, title } : { url };
   }
   // split by whitespace for title
-  const m = content.match(/^(\S+)(?:\s+(.+))?$/);
+  const m = content.match(/^(\S+)(?:\s+([\s\S]+))?$/);
+  if (!m && content) return null;
   if (m) {
     url = unescapeAndDecode(m[1]!);
     if (m[2]) {
@@ -689,7 +718,12 @@ function extractTitle(rest: string): string | null {
   if ((first === '"' || first === "'" || first === "(") && rest.length >= 2) {
     const last = rest[rest.length - 1]!;
     const closing = first === "(" ? ")" : first;
-    if (last === closing) return unescapeAndDecode(rest.slice(1, -1));
+    if (last !== closing) return null;
+    for (let i = 1; i < rest.length - 1; i++) {
+      if (rest[i] === "\\" && /[!-/:-@[-`{-~]/.test(rest[i + 1]!)) { i++; continue; }
+      if (rest[i] === closing || (first === "(" && rest[i] === "(")) return null;
+    }
+    return unescapeAndDecode(rest.slice(1, -1));
   }
   return null;
 }
@@ -729,24 +763,71 @@ export function parseBlocks(src: string, opts: ParseOptions = {}): TextDocument 
   const o = { ...DEFAULT_OPTS, ...opts };
   const lines = splitLines(src);
   const refs = new Map<string, LinkReference>();
-  // First pass: collect link reference definitions
-  collectRefs(lines, refs);
-  const children = parseBlockList(lines, o, refs, 0, lines.length);
+  // Collect reference definitions only while parsing real block boundaries
+  // (not from code fences or inside paragraphs). A second pass resolves
+  // forward references after all definitions, including nested ones, exist.
+  let children = parseBlockList(lines, o, refs, 0, lines.length);
+  if (refs.size) children = parseBlockList(lines, o, refs, 0, lines.length);
   return { type: "document", children };
 }
 
-function collectRefs(lines: string[], refs: Map<string, LinkReference>) {
-  const re = /^\[([^\]]+)\]:\s*(\S+)(?:\s+(.+))?$/;
-  for (const line of lines) {
-    const m = line.match(re);
-    if (m) {
-      const label = m[1]!.trim().toLowerCase().replace(/\s+/g, " ");
-      const dest = parseLinkDestination(m[2]! + (m[3] ? " " + m[3] : ""));
-      if (!dest) continue;
-      if (dest.title !== undefined) refs.set(label, { label: m[1]!, url: dest.url, title: dest.title });
-      else refs.set(label, { label: m[1]!, url: dest.url });
+function parseReferenceDefinition(lines: string[], start: number, end: number): { ref: LinkReference; next: number } | null {
+  const first = lines[start]!;
+  if (!/^ {0,3}\[/.test(first)) return null;
+  let prefix = first.trimStart();
+  let i = start;
+  let match = prefix.match(/^\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(.*)$/s);
+  while (!match && i + 1 < end && prefix.length <= 1001 && !isBlank(lines[i + 1]!)) {
+    // Labels may span lines, but cannot contain unescaped brackets.
+    if (/(^|[^\\])\]/.test(prefix)) break;
+    prefix += "\n" + lines[++i]!.trim();
+    match = prefix.match(/^\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(.*)$/s);
+  }
+  if (!match || !match[1]!.trim() || match[1]!.length > 999) return null;
+  const label = match[1]!;
+  let dest = match[2]!.trim();
+  if (!dest) {
+    if (++i >= end || isBlank(lines[i]!)) return null;
+    dest = lines[i]!.trim();
+  }
+  const destination = /^<(?:\\.|[^<>\\])*?>|^\S+/.exec(dest)?.[0];
+  if (!destination) return null;
+  // If a title starts on the destination line it must parse successfully.
+  // Optional titles on following lines consume them only if valid.
+  const suffix = dest.slice(destination.length);
+  const titleOnSameLine = suffix.trim() !== "";
+  let full = dest;
+  let next = i + 1;
+  let title = suffix.trimStart();
+  if (!titleOnSameLine && next < end && /^[ \t]*["'(]/.test(lines[next]!)) {
+    title = lines[next++]!.trim();
+    full += "\n" + title;
+  }
+  if (title) {
+    const delimiter = title[0]!;
+    if (/^["'(]$/.test(delimiter)) {
+      const closing = delimiter === "(" ? ")" : delimiter;
+      // Scan for a closing delimiter once per line, not once per growing
+      // title: malformed definitions must not repeatedly reparse the rest of
+      // a large paragraph.
+      let offset = 1;
+      while (true) {
+        let closed = false;
+        for (; offset < title.length; offset++) {
+          if (title[offset] === "\\" && offset + 1 < title.length) { offset++; continue; }
+          if (title[offset] === closing) { closed = true; break; }
+        }
+        if (closed || next >= end || isBlank(lines[next]!)) break;
+        title = lines[next++]!.trim();
+        full += "\n" + title;
+        offset = 0;
+      }
     }
   }
+  let parsed = parseLinkDestination(full);
+  if (!parsed && !titleOnSameLine) { parsed = parseLinkDestination(dest); next = i + 1; }
+  if (!parsed) return null;
+  return { ref: { label, ...parsed }, next };
 }
 
 function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map<string, LinkReference>, start: number, end: number): BlockNode[] {
@@ -852,7 +933,8 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
     }
 
     // GFM table
-    if (opts.gfm && i + 1 < end && isTableHeader(lines[i]!) && isTableDelimiter(lines[i + 1]!)) {
+    if (opts.gfm && i + 1 < end && isTableHeader(lines[i]!) && isTableDelimiter(lines[i + 1]!) &&
+        splitTableRow(lines[i]!).length === splitTableRow(lines[i + 1]!).length) {
       const { table, newI } = parseTable(lines, opts, refs, i, end);
       blocks.push(table);
       i = newI;
@@ -918,9 +1000,12 @@ function parseBlockList(lines: string[], opts: Required<ParseOptions>, refs: Map
       }
     }
 
-    // link reference definition (skip, already collected)
-    if (/^\[[^\]]+\]:\s*\S/.test(lines[i]!)) {
-      i++;
+    // Link reference definitions are recognized only at a block boundary.
+    const definition = parseReferenceDefinition(lines, i, end);
+    if (definition) {
+      const key = definition.ref.label.trim().toLowerCase().replace(/\s+/g, " ");
+      if (!refs.has(key)) refs.set(key, definition.ref);
+      i = definition.next;
       continue;
     }
 
@@ -1137,7 +1222,7 @@ function parseList(lines: string[], opts: Required<ParseOptions>, refs: Map<stri
     // task list check
     let checked: boolean | null = null;
     const taskMatch = (itemLines[0] || "").match(/^\[([ xX])\]\s+(.*)$/);
-    if (taskMatch) {
+    if (opts.gfm && taskMatch) {
       checked = taskMatch[1]!.toLowerCase() === "x";
       itemLines[0] = taskMatch[2]!;
     }
@@ -1164,15 +1249,36 @@ function isTableHeader(line: string): boolean {
 function isTableDelimiter(line: string): boolean {
   const t = line.trim();
   if (!t.includes("|")) return false;
-  const cells = t.split("|").map(c => c.trim()).filter((_, idx, arr) => !(idx === 0 && arr[0] === "") && !(idx === arr.length - 1 && arr[arr.length - 1] === ""));
+  const cells = splitTableRow(t);
   if (cells.length === 0) return false;
   return cells.every(c => /^:?-{3,}:?$/.test(c));
+}
+
+function splitTableRow(line: string): string[] {
+  const s = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let trailingPipe = false;
+  for (let i = s.startsWith("|") ? 1 : 0; i < s.length; i++) {
+    const ch = s[i]!;
+    trailingPipe = false;
+    if (ch === "\\" && i + 1 < s.length) {
+      const next = s[++i]!;
+      cell += next === "|" ? next : ch + next;
+    } else if (ch === "|") {
+      cells.push(cell.trim());
+      cell = "";
+      trailingPipe = true;
+    } else cell += ch;
+  }
+  if (!trailingPipe) cells.push(cell.trim());
+  return cells;
 }
 
 function parseTable(lines: string[], opts: Required<ParseOptions>, refs: Map<string, LinkReference>, start: number, end: number): { table: BlockNode; newI: number } {
   const headerLine = lines[start]!;
   const delimLine = lines[start + 1]!;
-  const align = delimLine.split("|").map(c => c.trim()).filter((_, idx, arr) => !(idx === 0 && arr[0] === "") && !(idx === arr.length - 1 && arr[arr.length - 1] === "")).map(c => {
+  const align = splitTableRow(delimLine).map(c => {
     const left = c.startsWith(":");
     const right = c.endsWith(":");
     if (left && right) return "center";
@@ -1181,18 +1287,12 @@ function parseTable(lines: string[], opts: Required<ParseOptions>, refs: Map<str
     return null;
   });
 
-  function splitRow(line: string): string[] {
-    let s = line.trim();
-    if (s.startsWith("|")) s = s.slice(1);
-    if (s.endsWith("|")) s = s.slice(0, -1);
-    return s.split("|").map(c => c.trim());
-  }
-
-  const header = splitRow(headerLine).map(cell => parseInlines(cell, opts, refs));
+  const header = splitTableRow(headerLine).map(cell => parseInlines(cell, opts, refs));
   const rows: InlineNode[][][] = [];
   let i = start + 2;
   while (i < end && lines[i]!.trim() !== "" && lines[i]!.includes("|")) {
-    rows.push(splitRow(lines[i]!).map(cell => parseInlines(cell, opts, refs)));
+    const cells = splitTableRow(lines[i]!);
+    rows.push(header.map((_, idx) => parseInlines(cells[idx] ?? "", opts, refs)));
     i++;
   }
   const table: BlockNode = { type: "table", header, rows, align };
@@ -1207,6 +1307,8 @@ function inlineToText(nodes: InlineNode[]): string {
     switch (n.type) {
       case "text": s += n.value; break;
       case "code": s += n.value; break;
+      case "image": s += n.alt; break;
+      case "autolink": s += n.isEmail ? n.href.replace(/^mailto:/, "") : n.href; break;
       case "softbreak": s += " "; break;
       case "hardbreak": s += " "; break;
       default: if ("children" in n && Array.isArray((n as any).children)) s += inlineToText((n as any).children); break;

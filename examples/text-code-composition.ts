@@ -1,21 +1,17 @@
 // Example: cross-module composition — code inside a table cell (Phase 1 reference, Jimbo)
-// Demonstrates MiniCode rendering inside MiniTable via shared composition contract.
+// Demonstrates MiniCode and MiniText rendering in a shared context.
 
-import { register, resolveBackend, DefaultDiagnostics, DefaultScheduler, DefaultCache, DefaultResourceManager } from "../MiniRender/index";
-import codeModule from "../MiniCode/index";
-import { textModule } from "../MiniText/index";
-import type { RenderContext, RenderHandle } from "../MiniRender/core/types";
-
-// Explicit registration (no side effects)
-register(codeModule);
-register(textModule);
+import { htmlBackend, createScope, DefaultDiagnostics, DefaultScheduler, DefaultCache, DefaultResourceManager } from "../MiniRender/index.js";
+import codeModule from "../MiniCode/index.js";
+import { textModule } from "../MiniText/index.js";
+import type { RenderContext } from "../MiniRender/index.js";
 
 const container = document.getElementById("app") as HTMLElement;
 
 const ctx: RenderContext = {
-  backend: { id: "html", supports: [], createTarget: (c: HTMLElement) => ({ element: c, backend: "html" as const }), render: () => {}, clear: () => {}, measureText: () => ({ width: 0, height: 0, ascent: 0, descent: 0 }), dispose: () => {} },
-  container: { element: container, backend: "html" as const },
-  scope: { root: container, variables: {} },
+  backend: htmlBackend,
+  container: htmlBackend.createTarget(container),
+  scope: createScope("example"),
   resources: new DefaultResourceManager(),
   scheduler: new DefaultScheduler(),
   cache: new DefaultCache(),

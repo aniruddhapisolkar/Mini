@@ -87,7 +87,7 @@ export const themes: Record<string, Theme> = {
 };
 
 export function getTheme(id: string): Theme {
-  return themes[id] ?? themes["github-light"]!;
+  return Object.hasOwn(themes, id) ? themes[id]! : themes["github-light"]!;
 }
 
 export function themeToCss(theme: Theme, selector = ".mini-code"): string {
