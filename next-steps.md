@@ -41,25 +41,10 @@ State: typecheck and test suite pass; zero runtime dependencies. All six modules
 
 ## 2. MiniDiagram (Alice) — more diagram types & features
 
-### Missing diagram types (Mermaid 12.1.0)
-- Git graphs
-- Journey (user journey)
-- Timeline
-- Kanban
-- Quadrant charts
-- Sankey diagrams
-- Treemaps
-- XY charts
-- Block diagrams
-- C4 diagrams
-- Requirement diagrams
-- Activity/swimlane diagrams
-- Use case diagrams
-- Network diagrams
-- Venn diagrams
-- Wardley maps
-- Architecture diagrams
-- Dependency graphs
+### Diagram types
+All Mermaid 12.1.0 families now parse and render: git graph, journey, timeline,
+kanban, quadrant, sankey, treemap, xy chart, block, C4, requirement, activity
+lanes, use case, network, venn, wardley, architecture and dependency.
 
 ### Missing features
 - Interactive diagrams (click, hover, drag, select, zoom/pan)

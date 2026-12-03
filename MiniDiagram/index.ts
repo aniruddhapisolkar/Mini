@@ -8,6 +8,7 @@ import type {
 } from "../MiniRender/core/interfaces.js";
 import { register } from "../MiniRender/core/registry.js";
 import { renderToHTML } from "../MiniMath/index.js";
+import { parseExtra, renderExtraSVG } from "./extra.js";
 
 interface DiagramNode { id: string; label: string; shape: string; x: number; y: number; w: number; h: number; }
 interface DiagramEdge { from: string; to: string; label?: string; style: "solid" | "dashed" | "thick" | "dotted"; arrow: boolean; }
@@ -34,6 +35,8 @@ function parseNodeToken(tok: string): { id: string; label: string; shape: string
 
 export function parseDiagram(source: string): DiagramModel {
   const trimmed = source.trim();
+  const extra = parseExtra(source);
+  if (extra) return extra as unknown as DiagramModel;
   if (/^stateDiagram\b/i.test(trimmed)) {
     // strip keyword and parse as flowchart, marking [*] as start/end states
     const body = trimmed.replace(/^stateDiagram(?:-v2)?\s*\n?/i, "");
@@ -366,6 +369,7 @@ function edgeEndpoints(a: DiagramNode, b: DiagramNode): [number, number, number,
 }
 
 export function renderSVG(model: DiagramModel): string {
+  if ((model as any).extra) return renderExtraSVG(model as any);
   if (model.diagramType === "sequence") return renderSequenceSVG(model);
   if (model.diagramType === "pie") return renderPieSVG(model);
   if (model.diagramType === "gantt") return renderGanttSVG(model);
@@ -610,6 +614,12 @@ export const diagramModule: ModuleDescriptor = {
   },
   measure(model: SemanticModel, _ctx: RenderContext, constraints?: MeasureConstraints): MeasureResult {
     const m = model as DiagramModel;
+    if ((m as any).extra) {
+      const svg = renderExtraSVG(m as any);
+      const w = Number(/width="(\d+)"/.exec(svg)?.[1] ?? 320);
+      const h = Number(/height="(\d+)"/.exec(svg)?.[1] ?? 200);
+      return { intrinsic: { width: w, height: h }, min: { width: 120, height: 60 }, bbox: { x: 0, y: 0, width: w, height: h } };
+    }
     if (m.diagramType === "class") {
       layout(m);
       let maxX = 0, maxY = 0;

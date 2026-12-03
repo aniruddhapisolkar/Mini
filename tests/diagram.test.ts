@@ -138,3 +138,43 @@ describe("MiniDiagram er", () => {
     expect(svg).toContain("<svg");
   });
 });
+
+describe("MiniDiagram additional diagram types", () => {
+  const cases: Record<string, string> = {
+    gitGraph: "gitGraph\n  commit\n  branch dev\n  commit id:\"a1\" tag:\"v1\"\n  merge dev\n  checkout main\n  commit",
+    journey: "journey\n  title My day\n  section Work\n    Tea: 5: Me\n    Code: 3: Me, Pair",
+    timeline: "timeline\n  title History\n  2002 : LinkedIn\n  2004 : Facebook : Google",
+    kanban: "kanban\n  Todo\n    [Task A]\n    [Task B]\n  Doing\n    [Task C]",
+    quadrantChart: "quadrantChart\n  title Reach\n  x-axis Low --> High\n  y-axis Low --> High\n  quadrant-1 Expand\n  quadrant-2 Promote\n  quadrant-3 Re-evaluate\n  quadrant-4 Improve\n  Campaign A: [0.3, 0.6]",
+    sankey: "sankey-beta\n  A,B,10\n  B,C,5",
+    treemap: "treemap-beta\n  \"A\": 30\n  \"B\": 20",
+    xyChart: "xychart-beta\n  title Sales\n  x-axis [jan, feb, mar]\n  y-axis Revenue 0 --> 100\n  bar [10, 20, 30]\n  line [15, 25, 35]",
+    block: "block-beta\n  columns 2\n  A[\"Start\"] B\n  A --> B",
+    c4: "C4Context\n  title C\n  Person(user, \"User\", \"A person\")\n  System(sys, \"System\", \"Does things\")\n  Rel(user, sys, \"Uses\")",
+    requirement: "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: must work\n    risk: high\n  }\n  element e1 {\n    type: simulation\n  }\n  e1 - satisfies -> r1",
+    activity: "activityDiagram\n  lane Customer\n    Order\n    Pay\n  lane Kitchen\n    Cook",
+    useCase: "useCaseDiagram\n  actor User\n  (Login)\n  User --> (Login)",
+    network: "network\n  router[Router] -- sw[Switch]\n  sw -- pc[PC]",
+    venn: "venn\n  A \"Set A\"\n  B \"Set B\"\n  A&B \"Both\"",
+    wardley: "wardley\n  title Map\n  anchor User\n  component A [0.2, 0.8]\n  User -> A",
+    architecture: "architecture-beta\n  group api(cloud)[API]\n  service db(database)[DB] in api\n  service srv(server)[Server] in api\n  db:R -- L:srv",
+    dependency: "dependencyGraph\n  A --> B\n  B --> C",
+  };
+
+  for (const [name, source] of Object.entries(cases)) {
+    it(`parses and renders ${name}`, () => {
+      const model = parseDiagram(source);
+      const svg = renderSVG(model);
+      expect(svg.startsWith("<svg")).toBe(true);
+      expect(svg.endsWith("</svg>")).toBe(true);
+      expect(svg).not.toContain("NaN");
+      expect(svg).not.toContain("undefined");
+    });
+  }
+
+  it("keeps flowchart parsing unchanged", () => {
+    const model = parseDiagram("graph TD\n  A[Start] --> B[End]");
+    expect(model.diagramType).toBe("flowchart");
+    expect(model.nodes.length).toBe(2);
+  });
+});
