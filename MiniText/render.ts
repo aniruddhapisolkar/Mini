@@ -2,14 +2,28 @@
 
 import type { BlockNode, InlineNode, ListItemNode, TextDocument } from "./types.js";
 import { sanitizeHtml, isSafeUrl, Typography, TextProcessor } from "../MiniRender/text/index.js";
-import { tokenize } from "../MiniCode/tokenizer.js";
-import { getTheme } from "../MiniCode/themes.js";
 const escapeHtml = TextProcessor.escapeHtml;
+
+/** Highlights fenced code blocks; MiniCode registers one (see MiniCode/highlight). */
+export type CodeHighlighter = (code: string, language: string) => string;
+let codeHighlighter: CodeHighlighter | null = null;
+
+/**
+ * Register the highlighter used for fenced code blocks that carry a language.
+ * MiniText stays independent of MiniCode until this is called, which keeps the
+ * selective `mini/text` bundle free of the grammar table. The composition root
+ * (index.ts) wires MiniCode in.
+ */
+export function registerCodeHighlighter(fn: CodeHighlighter | null): void {
+  codeHighlighter = fn;
+}
 
 export interface RenderOptions {
   sanitize?: boolean;
   typography?: boolean;
   gfm?: boolean;
+  /** Highlight fenced code blocks that carry a language. Default: true. */
+  highlight?: boolean;
 }
 
 export function renderBlocks(blocks: BlockNode[], opts: RenderOptions = {}): string {
@@ -37,22 +51,8 @@ function renderBlock(b: BlockNode, opts: RenderOptions, sanitize: boolean, typo:
     case "codeBlock": {
       const lang = b.language || "";
       const cls = lang ? ` class="language-${escapeHtml(lang)}"` : "";
-      if (!lang) {
-        return `<pre class="mini-text-pre"><code${cls}>${escapeHtml(b.value)}</code></pre>`;
-      }
-      const theme = getTheme("github-light");
-      let highlighted = "";
-      try {
-        const toks = tokenize(b.value, lang);
-        for (const t of toks) {
-          if (t.text === "\n") { highlighted += "\n"; continue; }
-          const color = theme.colors[t.scope] || theme.foreground;
-          highlighted += `<span style="color:${color}">${escapeHtml(t.text)}</span>`;
-        }
-      } catch {
-        highlighted = escapeHtml(b.value);
-      }
-      return `<pre class="mini-text-pre"><code${cls}>${highlighted}</code></pre>`;
+      const highlighted = lang && opts.highlight !== false && codeHighlighter ? codeHighlighter(b.value, lang) : null;
+      return `<pre class="mini-text-pre"><code${cls}>${highlighted ?? escapeHtml(b.value)}</code></pre>`;
     }
     case "htmlBlock":
       return sanitize ? sanitizeHtml(b.value) : b.value;

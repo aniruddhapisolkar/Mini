@@ -115,17 +115,35 @@ lanes, use case, network, venn, wardley, architecture and dependency.
 
 ## 8. Size optimization
 
-- Current: approximately 185 KB for the full minified ESM bundle; selective bundles are measured separately by `npm run build:bundle`.
-- Target: reduce further via lazy loading of diagram types, language grammars, chart types.
-- Lazy diagram type registration for MiniDiagram.
-- Font subsetting for MiniMath (only if KaTeX fonts are bundled).
-- Remove unused code paths.
+Measured with `npm run build:bundle` (minified ESM, raw / gzip / brotli bytes):
+
+| bundle | before | after |
+| --- | --- | --- |
+| mini (full) | 306,454 / 93,491 / 79,281 | 290,871 / 92,747 / 78,963 |
+| text | 172,819 / 55,641 / 48,094 | 64,059 / 23,431 / 20,584 |
+| diagram | 99,966 / 26,364 / 23,098 | 39,520 / 12,123 / 10,663 |
+| code | 113,352 / 35,629 / 30,744 | 101,407 / 34,783 / 30,069 |
+| sum of selective bundles | 792,460 | 595,726 |
+
+Done: MiniText no longer imports MiniCode (registerCodeHighlighter), MiniDiagram no
+longer imports MiniMath (registerMathRenderer), the HTML5 entity table is packed
+and parsed lazily, and MiniCode keyword lists are packed strings.
+
+Still open: font subsetting (only if KaTeX fonts are bundled), further grammar
+table compaction, removing unused code paths.
 
 ## 9. Speed optimization
 
-- Benchmarks exist (npm run bench) but not executed in CI.
-- Latest local benchmark run completed; establish controlled before/after and upstream comparisons before drawing performance conclusions.
-- Need: benchmark execution in CI, profiling, optimization of hot paths.
+Local measurements (Node, single run, 200-block markdown document and a
+500-block JavaScript file):
+
+- MiniText parse: 1.3 ms/op; parse + render: 1.9 ms/op.
+- MiniCode tokenize: 4.6 ms/op for 500 blocks.
+- MiniCode incremental tokenization after a tail edit: 0.14 ms/op (34x faster
+  than a full pass) with identical tokens.
+
+Still open: benchmark execution in CI, profiling of hot paths, large-dataset
+work in MiniChart and MiniTable.
 
 ## 10. Documentation
 

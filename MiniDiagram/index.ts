@@ -7,8 +7,16 @@ import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
 } from "../MiniRender/core/interfaces.js";
 import { register } from "../MiniRender/core/registry.js";
-import { renderToHTML } from "../MiniMath/index.js";
 import { parseExtra, renderExtraSVG } from "./extra.js";
+
+/** Renders `$...$` labels; MiniMath registers one so MiniDiagram stays independent. */
+export type MathLabelRenderer = (latex: string) => string;
+let mathRenderer: MathLabelRenderer | null = null;
+
+/** Register the renderer used for node labels that contain LaTeX. */
+export function registerMathRenderer(fn: MathLabelRenderer | null): void {
+  mathRenderer = fn;
+}
 
 interface DiagramNode { id: string; label: string; shape: string; x: number; y: number; w: number; h: number; }
 interface DiagramEdge { from: string; to: string; label?: string; style: "solid" | "dashed" | "thick" | "dotted"; arrow: boolean; }
@@ -414,7 +422,7 @@ export function renderSVG(model: DiagramModel): string {
     }
     parts.push(shapeSvg);
     if (/\$/.test(n.label)) {
-      const mathHtml = renderToHTML(n.label.replace(/\$/g, ""), { displayMode: false });
+      const mathHtml = mathRenderer ? mathRenderer(n.label.replace(/\$/g, "")) : escapeXml(n.label);
       parts.push(`<foreignObject x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;justify-content:center;height:100%;font-size:12px">${mathHtml}</div></foreignObject>`);
     } else {
       parts.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" fill="currentColor">${escapeXml(n.label)}</text>`);

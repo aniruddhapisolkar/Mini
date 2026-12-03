@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { parseMarkdown } from "../MiniText/parser";
-import { renderDocument } from "../MiniText/render";
+import { renderDocument, registerCodeHighlighter } from "../MiniText/render";
+import { highlightCode } from "../MiniCode/highlight";
+
+// Mirrors the composition root: MiniCode provides the fenced-code highlighter.
+registerCodeHighlighter(highlightCode);
 
 describe("MiniText parser", () => {
   it("parses ATX headings", () => {
@@ -25,6 +29,13 @@ describe("MiniText parser", () => {
     const html = renderDocument(doc);
     expect(html).toContain("const");
     expect(html).toContain(">1<");
+  });
+
+  it("renders plain code when no highlighter is registered", () => {
+    registerCodeHighlighter(null);
+    const html = renderDocument(parseMarkdown("```js\nconst x = 1;\n```"));
+    expect(html).toContain("<code class=\"language-js\">const x = 1;\n</code>");
+    registerCodeHighlighter(highlightCode);
   });
 
   it("parses GFM tables", () => {

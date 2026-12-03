@@ -3,7 +3,7 @@
 // Inline phase: delimiter stack for emphasis, bracket stack for links/images.
 
 import type { BlockNode, InlineNode, LinkReference, TextDocument } from "./types.js";
-import { HTML5_ENTITIES } from "./entities.js";
+import { html5Entities } from "./entities.js";
 
 export interface ParseOptions {
   gfm?: boolean;
@@ -28,7 +28,7 @@ const RE_ENTITY = /&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9
 function decodeEntities(s: string): string {
   if (s.indexOf("&") === -1) return s;
   return s.replace(RE_ENTITY, (m, dec, hex, name) => {
-    if (name !== undefined) return HTML5_ENTITIES[name] ?? m;
+    if (name !== undefined) return html5Entities()[name] ?? m;
     const cp = dec !== undefined ? parseInt(dec, 10) : parseInt(hex, 16);
     if (cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return "\uFFFD";
     return String.fromCodePoint(cp);
