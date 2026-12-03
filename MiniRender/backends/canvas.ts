@@ -1,8 +1,8 @@
 // MiniRender — Canvas backend (Phase 3, Cortana)
 
-import type { Backend, RenderContext, RenderNode } from "../core/interfaces";
-import type { RenderTarget } from "../core/types";
-import type { BackendId, Capability, FontSpec, TextMetrics } from "../core/types";
+import type { Backend, RenderContext, RenderNode } from "../core/interfaces.js";
+import type { RenderTarget } from "../core/types.js";
+import type { BackendId, Capability, FontSpec, TextMetrics } from "../core/types.js";
 
 export const canvasBackend: Backend = {
   id: "canvas",
@@ -35,13 +35,14 @@ export const canvasBackend: Backend = {
     }
   },
   dispose(target: RenderTarget): void {
-    // Canvas cleanup
+    const canvas = target.element as HTMLCanvasElement;
+    canvas?.parentNode?.removeChild(canvas);
   },
   measureText(text: string, font: FontSpec): TextMetrics {
     // Approximate text metrics (no canvas context in node)
     const width = text.length * (font.size * 0.6);
     const height = font.size * 1.2;
-    return { width, height, ascent: font.size * 0.8, descent: font.size * 0.2, lineHeight: height };
+    return { width, height, ascent: height * 0.8, descent: height * 0.2, lineHeight: height };
   },
 };
 

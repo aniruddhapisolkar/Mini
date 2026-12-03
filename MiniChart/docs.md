@@ -2,7 +2,7 @@
 
 ## Overview
 
-MiniChart is a lightweight chart rendering module for the Mini rendering library. It supports 10 chart types with SVG-based rendering, grid lines, axis labels, legends, and tooltips.
+MiniChart is a lightweight chart rendering module for the Mini rendering library. It supports 11 chart types with SVG-based rendering, grid lines, axis labels, legends, and tooltips.
 
 ## Chart Types
 
@@ -15,7 +15,10 @@ MiniChart is a lightweight chart rendering module for the Mini rendering library
 - **doughnut** — doughnut chart
 - **radar** — radar/spider chart
 - **bubble** — bubble chart
+- **polarArea** — polar area chart
 - **mixed** — mixed chart types
+
+Chart data must contain finite numbers. Pie, doughnut, and polar-area values must be non-negative. Mixed charts support bar, line, and area datasets.
 
 ## Basic Usage
 
@@ -44,6 +47,7 @@ const result = chartModule.render(model, ctx);
 | donutRatio | number | 0.5 | Doughnut hole ratio |
 | legendPosition | string | "bottom" | Legend position (top/bottom/left/right) |
 | stacked | boolean | false | Stack bars |
+| responsive | boolean | false | Scale the SVG to fit the available width |
 
 ## Features
 
@@ -69,6 +73,5 @@ MiniChart supports dark mode via CSS variables:
 
 ## Backends
 
-- HTML (DOM-based)
-- SVG (namespace-based)
-- Canvas (planned)
+- HTML (DOM-based, with SVG chart graphics)
+- Native SVG and Canvas targets are not implemented.

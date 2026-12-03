@@ -2,13 +2,12 @@
 // Chart rendering: cartesian (line, bar, area, scatter), polar (pie, doughnut, radar), mixed.
 // Based on Chart.js (Canvas, plugin arch) and Recharts (SVG, composable, D3 scales).
 
-import type {
-  ModuleKind, MeasureConstraints, MeasureResult, Size, RenderHandle, Point, Rect,
-} from "../MiniRender/core/types";
+import type { MeasureConstraints, MeasureResult } from "../MiniRender/core/types.js";
 import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
-} from "../MiniRender/core/interfaces";
-import { register } from "../MiniRender/core/registry";
+} from "../MiniRender/core/interfaces.js";
+import { register } from "../MiniRender/core/registry.js";
+import { createRenderHandle } from "../MiniRender/core/lifecycle.js";
 
 // ---- Chart data model ----
 
@@ -48,25 +47,57 @@ function maxAbs(values: number[]): number {
   return values.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 }
 
+function positiveDimension(value: number | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  if (!Number.isFinite(value) || value <= 0) throw new RangeError("Chart dimensions must be positive finite numbers");
+  return value;
+}
+
+function chartPath(cx: number, cy: number, outer: number, inner: number, start: number, angle: number): string {
+  const point = (r: number, theta: number) => `${cx + r * Math.cos(theta)} ${cy + r * Math.sin(theta)}`;
+  const end = start + angle;
+  // SVG cannot draw a full circle using a single arc whose endpoints coincide.
+  const full = angle >= 2 * Math.PI - 1e-10;
+  const arc = (r: number, from: number, to: number, sweep: number) => full
+    ? `A ${r} ${r} 0 0 ${sweep} ${point(r, (from + to) / 2)} A ${r} ${r} 0 0 ${sweep} ${point(r, to)}`
+    : `A ${r} ${r} 0 ${angle > Math.PI ? 1 : 0} ${sweep} ${point(r, to)}`;
+  return `M ${point(outer, start)} ${arc(outer, start, end, 1)} L ${point(inner, end)}${inner > 0 ? " " + arc(inner, end, start, 0) : ""} Z`;
+}
+
 // ---- Module ----
 
 export const chartModule: ModuleDescriptor = {
   id: "chart",
   name: "MiniChart",
   version: "0.0.0-phase2",
-  capabilities: ["render:html", "render:svg", "render:canvas", "measure:intrinsic", "compose:embed", "perf:stream", "perf:incremental", "a11y:aria", "a11y:keyboard", "a11y:screenreader"],
-  supportedBackends: ["html", "svg", "canvas"],
+  capabilities: ["render:html", "measure:intrinsic", "a11y:aria", "a11y:screenreader"],
+  supportedBackends: ["html"],
   parse(input: unknown, options?: unknown): ChartModel {
     const opts = (options ?? {}) as { type?: ChartType; width?: number; height?: number; title?: string; xAxisLabel?: string; yAxisLabel?: string; donutRatio?: number; legendPosition?: "top" | "bottom" | "left" | "right"; stacked?: boolean; responsive?: boolean };
     const raw = (input ?? {}) as { labels?: string[]; datasets?: ChartDataset[] };
     const type = opts.type ?? "bar";
-    const labels = raw.labels ?? [];
+    if (!["line", "bar", "bar-horizontal", "area", "scatter", "pie", "doughnut", "radar", "bubble", "polarArea", "mixed"].includes(type)) {
+      throw new TypeError(`Unknown chart type: ${type}`);
+    }
+    const labels = [...(raw.labels ?? [])];
     const datasets = (raw.datasets ?? []).map((d, i) => ({
       label: d.label ?? `Dataset ${i + 1}`,
-      data: d.data ?? [],
+      data: [...(d.data ?? [])],
       color: d.color ?? resolveColor(i),
-      type: d.type ?? type,
+      type: d.type ?? (type === "mixed" ? "bar" : type),
     }));
+    if (datasets.some(ds => ds.data.some(value => !Number.isFinite(value)))) {
+      throw new TypeError("Chart datasets must contain only finite numbers");
+    }
+    if (type === "mixed" && datasets.some(ds => !["bar", "line", "area"].includes(ds.type))) {
+      throw new TypeError("Mixed charts support bar, line and area datasets");
+    }
+    if (["pie", "doughnut", "polarArea"].includes(type) && datasets.some(ds => ds.data.some(value => value < 0))) {
+      throw new RangeError("Pie, doughnut and polar-area values must be non-negative");
+    }
+    if (opts.donutRatio !== undefined && (!Number.isFinite(opts.donutRatio) || opts.donutRatio < 0 || opts.donutRatio > 1)) {
+      throw new RangeError("donutRatio must be between 0 and 1");
+    }
     return {
       kind: "chart",
       version: 1,
@@ -80,24 +111,39 @@ export const chartModule: ModuleDescriptor = {
       ...(opts.legendPosition !== undefined ? { legendPosition: opts.legendPosition } : {}),
       ...(opts.stacked !== undefined ? { stacked: opts.stacked } : {}),
       ...(opts.responsive !== undefined ? { responsive: opts.responsive } : {}),
-      width: opts.width ?? 400,
-      height: opts.height ?? 300,
+      width: positiveDimension(opts.width, 400),
+      height: positiveDimension(opts.height, 300),
     };
   },
   render(model: SemanticModel, ctx: RenderContext): RenderResult {
-    const m = model as ChartModel;
+    let m = model as ChartModel;
     const root: RenderNode = { id: "chart-root", kind: "chart", children: [] };
+    let container = drawChart(m);
+    (ctx.container.element as HTMLElement).appendChild(container);
+    const handle = createRenderHandle("chart", root, input => {
+      const newModel = chartModule.parse(input, m) as ChartModel;
+      const replacement = drawChart(newModel);
+      container.replaceWith(replacement);
+      container = replacement;
+      m = newModel;
+    }, () => container.remove());
+    return { handle, node: root };
+  },
+  measure(model: SemanticModel, _ctx: RenderContext, _constraints?: MeasureConstraints): MeasureResult {
+    const { width, height } = model as ChartModel;
+    return { intrinsic: { width, height }, min: { width: 100, height: 80 }, bbox: { x: 0, y: 0, width, height } };
+  },
+};
+
+function drawChart(m: ChartModel): HTMLDivElement {
     const container = document.createElement("div");
     container.className = "mini-chart";
-    // Animation support via CSS transitions
-    container.style.transition = "all 0.3s ease";
     if (m.responsive) {
       container.style.width = "100%";
       container.style.height = "auto";
       container.style.maxWidth = `${m.width}px`;
     } else {
       container.style.width = `${m.width}px`;
-      container.style.height = `${m.height}px`;
     }
     container.style.position = "relative";
     // Dark mode support via CSS variables
@@ -122,245 +168,186 @@ export const chartModule: ModuleDescriptor = {
     svg.setAttribute("viewBox", `0 0 ${m.width} ${m.height}`);
     svg.setAttribute("role", "img");
     svg.setAttribute("aria-label", m.title ?? "Chart");
+    if (m.responsive) {
+      svg.style.width = "100%";
+      svg.style.height = "auto";
+    }
+    svg.style.color = "var(--mini-chart-text)";
+    svg.style.display = "block";
+    svg.style.background = "var(--mini-chart-bg)";
 
-    const padding = { top: 20, right: 20, bottom: 40, left: 50 };
+    const scaleX = Math.min(1, m.width / 100);
+    const scaleY = Math.min(1, m.height / 80);
+    const padding = { top: 20 * scaleY, right: 20 * scaleX, bottom: 40 * scaleY, left: 50 * scaleX };
     const plotW = m.width - padding.left - padding.right;
     const plotH = m.height - padding.top - padding.bottom;
 
     // Determine data range
-    const allValues = m.datasets.flatMap(d => d.data);
-    const maxVal = maxAbs(allValues) || 1;
-
-    if (m.type === "bar" || m.type === "bar-horizontal" || m.type === "line" || m.type === "area") {
-      // Cartesian chart
-      const barCount = m.labels.length || 1;
-      const groupW = plotW / barCount;
-      const barW = groupW * 0.6;
-
-      // Grid lines
-      const gridCount = 5;
-      for (let g = 0; g <= gridCount; g++) {
-        const y = padding.top + (plotH / gridCount) * g;
-        const gridLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
-        gridLine.setAttribute("x1", String(padding.left));
-        gridLine.setAttribute("y1", String(y));
-        gridLine.setAttribute("x2", String(padding.left + plotW));
-        gridLine.setAttribute("y2", String(y));
-        gridLine.setAttribute("stroke", "#eee");
-        gridLine.setAttribute("stroke-width", "1");
-        svg.appendChild(gridLine);
-
-        // Y-axis tick label
-        const tickVal = maxVal * (1 - g / gridCount);
-        const tickText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        tickText.setAttribute("x", String(padding.left - 5));
-        tickText.setAttribute("y", String(y + 4));
-        tickText.setAttribute("text-anchor", "end");
-        tickText.setAttribute("font-size", "9");
-        tickText.textContent = tickVal.toFixed(0);
-        svg.appendChild(tickText);
+    const categoryCount = m.datasets.reduce((count, ds) => Math.max(count, ds.data.length), m.labels.length) || 1;
+    let minVal = 0;
+    let maxVal = 0;
+    for (const ds of m.datasets) {
+      for (const value of ds.data) {
+        minVal = Math.min(minVal, value);
+        maxVal = Math.max(maxVal, value);
       }
-
-      // Axes
-      const xAxis = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      xAxis.setAttribute("x1", String(padding.left));
-      xAxis.setAttribute("y1", String(padding.top + plotH));
-      xAxis.setAttribute("x2", String(padding.left + plotW));
-      xAxis.setAttribute("y2", String(padding.top + plotH));
-      xAxis.setAttribute("stroke", "#333");
-      svg.appendChild(xAxis);
-
-      const yAxis = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      yAxis.setAttribute("x1", String(padding.left));
-      yAxis.setAttribute("y1", String(padding.top));
-      yAxis.setAttribute("x2", String(padding.left));
-      yAxis.setAttribute("y2", String(padding.top + plotH));
-      yAxis.setAttribute("stroke", "#333");
-      svg.appendChild(yAxis);
-
-      // X-axis label
-      if (m.xAxisLabel) {
-        const xLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        xLabel.setAttribute("x", String(padding.left + plotW / 2));
-        xLabel.setAttribute("y", String(m.height - 5));
-        xLabel.setAttribute("text-anchor", "middle");
-        xLabel.setAttribute("font-size", "11");
-        xLabel.textContent = m.xAxisLabel;
-        svg.appendChild(xLabel);
+    }
+    const magnitude = Math.max(Math.abs(minVal), maxVal) || 1;
+    // Normalize before summing or subtracting to avoid overflow with large finite values.
+    let min = minVal / magnitude;
+    let max = maxVal / magnitude;
+    if (m.stacked && (m.type === "bar" || m.type === "bar-horizontal")) {
+      for (let i = 0; i < categoryCount; i++) {
+        let negative = 0, positive = 0;
+        for (const ds of m.datasets) {
+          const value = (ds.data[i] ?? 0) / magnitude;
+          if (value < 0) negative += value;
+          else positive += value;
+        }
+        min = Math.min(min, negative);
+        max = Math.max(max, positive);
       }
+    }
+    if (min === max) max = 1;
+    const fraction = (value: number) => (value - min) / (max - min);
+    const yFor = (value: number) => padding.top + (1 - fraction(value)) * plotH;
+    const xFor = (value: number) => padding.left + fraction(value) * plotW;
 
-      // Y-axis label
-      if (m.yAxisLabel) {
-        const yLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        yLabel.setAttribute("x", String(12));
-        yLabel.setAttribute("y", String(padding.top + plotH / 2));
-        yLabel.setAttribute("text-anchor", "middle");
-        yLabel.setAttribute("font-size", "11");
-        yLabel.setAttribute("transform", `rotate(-90, 12, ${padding.top + plotH / 2})`);
-        yLabel.textContent = m.yAxisLabel;
-        svg.appendChild(yLabel);
-      }
+    if (["bar", "bar-horizontal", "line", "area", "mixed", "scatter", "bubble"].includes(m.type)) {
+      const horizontal = m.type === "bar-horizontal";
+      const groupSize = (horizontal ? plotH : plotW) / categoryCount;
+      const center = (i: number) => (horizontal ? padding.top : padding.left) + groupSize * (i + 0.5);
+      const barDatasets = m.datasets.filter(ds => m.type === "mixed" ? ds.type === "bar" : m.type === "bar" || horizontal);
+      const barGroupSize = groupSize * 0.6;
+      const stacked = !!m.stacked && m.type !== "mixed";
+      const barSize = stacked ? barGroupSize : barGroupSize / Math.max(1, barDatasets.length);
 
-      // Labels
-      m.labels.forEach((label, i) => {
-        const x = padding.left + groupW * i + groupW / 2;
-        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        text.setAttribute("x", String(x));
-        text.setAttribute("y", String(padding.top + plotH + 15));
-        text.setAttribute("text-anchor", "middle");
-        text.setAttribute("font-size", "10");
-        text.textContent = label;
-        svg.appendChild(text);
-      });
+      const line = (x1: number, y1: number, x2: number, y2: number, stroke: string) => {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", "line");
+        el.setAttribute("x1", String(x1));
+        el.setAttribute("y1", String(y1));
+        el.setAttribute("x2", String(x2));
+        el.setAttribute("y2", String(y2));
+        el.setAttribute("stroke", stroke);
+        svg.appendChild(el);
+      };
+      const label = (value: string, x: number, y: number, anchor: string, size: number) => {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        el.setAttribute("x", String(x));
+        el.setAttribute("y", String(y));
+        el.setAttribute("font-size", String(size));
+        el.setAttribute("fill", "currentColor");
+        el.setAttribute("text-anchor", anchor);
+        el.textContent = value;
+        svg.appendChild(el);
+        return el;
+      };
 
-      // Bars
-      if (m.type === "bar") {
-        if (m.stacked) {
-          // Stacked bars
-          m.labels.forEach((label, i) => {
-            let yOffset = 0;
-            m.datasets.forEach((ds, di) => {
-              const val = ds.data[i] ?? 0;
-              const h = (Math.abs(val) / maxVal) * plotH;
-              const x = padding.left + groupW * i + (groupW - barW) / 2;
-              const y = padding.top + plotH - yOffset - h;
-              const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-              rect.setAttribute("x", String(x));
-              rect.setAttribute("y", String(y));
-              rect.setAttribute("width", String(barW));
-              rect.setAttribute("height", String(h));
-              rect.setAttribute("fill", ds.color ?? resolveColor(di));
-              rect.setAttribute("data-value", String(val));
-              svg.appendChild(rect);
-              yOffset += h;
-            });
-          });
+      // Numeric axis ticks; horizontal charts put categories on the vertical axis.
+      const ticks = 5;
+      for (let i = 0; i <= ticks; i++) {
+        const value = min + (max - min) * i / ticks;
+        const position = horizontal ? xFor(value) : yFor(value);
+        const tick = value * magnitude;
+        const tickLabel = Number.isFinite(tick) ? Number(tick.toPrecision(4)).toString() : `${value.toPrecision(3)} × ${magnitude.toExponential(2)}`;
+        if (horizontal) {
+          line(position, padding.top, position, padding.top + plotH, "var(--mini-chart-grid)");
+          label(tickLabel, position, padding.top + plotH + 12, "middle", 9);
         } else {
-          m.datasets.forEach((ds, di) => {
-            ds.data.forEach((val, i) => {
-              const x = padding.left + groupW * i + (groupW - barW) / 2;
-              const h = (Math.abs(val) / maxVal) * plotH;
-              const y = padding.top + plotH - h;
-              const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-              rect.setAttribute("x", String(x));
-              rect.setAttribute("y", String(y));
-              rect.setAttribute("width", String(barW));
-              rect.setAttribute("height", String(h));
-              rect.setAttribute("fill", ds.color ?? resolveColor(di));
-              rect.setAttribute("data-value", String(val));
-              svg.appendChild(rect);
-            });
-          });
+          line(padding.left, position, padding.left + plotW, position, "var(--mini-chart-grid)");
+          label(tickLabel, padding.left - 5, position + 4, "end", 9);
         }
       }
+      line(padding.left, padding.top, padding.left, padding.top + plotH, "currentColor");
+      line(padding.left, padding.top + plotH, padding.left + plotW, padding.top + plotH, "currentColor");
+      // Show zero explicitly for signed bars, lines and areas.
+      if (horizontal) line(xFor(0), padding.top, xFor(0), padding.top + plotH, "currentColor");
+      else line(padding.left, yFor(0), padding.left + plotW, yFor(0), "currentColor");
 
-      // Horizontal bars
-      if (m.type === "bar-horizontal") {
-        const barH = groupW * 0.6;
-        m.datasets.forEach((ds, di) => {
-          ds.data.forEach((val, i) => {
-            const y = padding.top + groupW * i + (groupW - barH) / 2;
-            const w = (Math.abs(val) / maxVal) * plotW;
-            const x = padding.left;
-            const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(y));
-            rect.setAttribute("width", String(w));
-            rect.setAttribute("height", String(barH));
-            rect.setAttribute("fill", ds.color ?? resolveColor(di));
-            rect.setAttribute("data-value", String(val));
-            svg.appendChild(rect);
-          });
-        });
+      if (m.xAxisLabel) label(m.xAxisLabel, padding.left + plotW / 2, m.height - 5, "middle", 11);
+      if (m.yAxisLabel) {
+        const y = padding.top + plotH / 2;
+        label(m.yAxisLabel, 12, y, "middle", 11).setAttribute("transform", `rotate(-90, 12, ${y})`);
       }
+      m.labels.forEach((text, i) => {
+        if (horizontal) label(text, padding.left - 5, center(i) + 4, "end", 10);
+        else label(text, center(i), padding.top + plotH + 15, "middle", 10);
+      });
 
-      // Line
-      if (m.type === "line" || m.type === "area") {
-        m.datasets.forEach((ds, di) => {
-          const points = ds.data.map((val, i) => {
-            const x = padding.left + groupW * i + groupW / 2;
-            const y = padding.top + plotH - (val / maxVal) * plotH;
-            return `${x},${y}`;
-          }).join(" ");
+      const positiveTotals = new Array<number>(categoryCount).fill(0);
+      const negativeTotals = new Array<number>(categoryCount).fill(0);
+      // Render the bars behind lines and areas so both remain visible in mixed charts.
+      barDatasets.forEach((ds, di) => {
+        ds.data.forEach((val, i) => {
+          const value = val / magnitude;
+          const totals = value < 0 ? negativeTotals : positiveTotals;
+          const start = stacked ? (totals[i] ?? 0) : 0;
+          const end = start + value;
+          if (stacked) totals[i] = end;
+          const categoryStart = center(i) - barGroupSize / 2 + (stacked ? 0 : di * barSize);
+          const a = horizontal ? xFor(start) : yFor(start);
+          const b = horizontal ? xFor(end) : yFor(end);
+          const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+          rect.setAttribute("x", String(horizontal ? Math.min(a, b) : categoryStart));
+          rect.setAttribute("y", String(horizontal ? categoryStart : Math.min(a, b)));
+          rect.setAttribute("width", String(horizontal ? Math.abs(b - a) : barSize));
+          rect.setAttribute("height", String(horizontal ? barSize : Math.abs(b - a)));
+          rect.setAttribute("fill", ds.color ?? resolveColor(di));
+          rect.setAttribute("data-value", String(val));
+          svg.appendChild(rect);
+        });
+      });
+
+      m.datasets.forEach((ds, di) => {
+        const kind = m.type === "mixed" ? ds.type : m.type;
+        if (kind === "line" || kind === "area") {
+          if (!ds.data.length) return;
+          const points = ds.data.map((val, i) => `${center(i)},${yFor(val / magnitude)}`).join(" ");
+          if (kind === "area") {
+            const area = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+            area.setAttribute("points", `${center(0)},${yFor(0)} ${points} ${center(ds.data.length - 1)},${yFor(0)}`);
+            area.setAttribute("fill", ds.color ?? resolveColor(di));
+            area.setAttribute("fill-opacity", "0.2");
+            svg.appendChild(area);
+          }
           const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
           polyline.setAttribute("points", points);
           polyline.setAttribute("fill", "none");
           polyline.setAttribute("stroke", ds.color ?? resolveColor(di));
           polyline.setAttribute("stroke-width", "2");
           svg.appendChild(polyline);
-        });
-      }
-    } else if (m.type === "bubble") {
-      // Bubble chart
-      m.datasets.forEach((ds, di) => {
-        ds.data.forEach((val, i) => {
-          const bubbleSize = Math.abs(val) * 2 + 4;
-          const x = padding.left + (i / (ds.data.length - 1 || 1)) * plotW;
-          const y = padding.top + plotH - (val / maxVal) * plotH;
-          const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-          circle.setAttribute("cx", String(x));
-          circle.setAttribute("cy", String(y));
-          circle.setAttribute("r", String(bubbleSize));
-          circle.setAttribute("fill", (ds.color ?? resolveColor(di)) + "66");
-          circle.setAttribute("stroke", ds.color ?? resolveColor(di));
-          circle.setAttribute("stroke-width", "1");
-          svg.appendChild(circle);
-        });
-      });
-    } else if (m.type === "mixed") {
-      // Mixed chart: render each dataset according to its type
-      const barCount = m.labels.length || 1;
-      const groupW = plotW / barCount;
-      const barW = groupW * 0.6;
-      m.datasets.forEach((ds, di) => {
-        const chartType = ds.type ?? "bar";
-        if (chartType === "bar") {
+          if (ds.data.length === 1) {
+            const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            dot.setAttribute("cx", String(center(0)));
+            dot.setAttribute("cy", String(yFor(ds.data[0]! / magnitude)));
+            dot.setAttribute("r", "3");
+            dot.setAttribute("fill", ds.color ?? resolveColor(di));
+            svg.appendChild(dot);
+          }
+        } else if (kind === "scatter" || kind === "bubble") {
           ds.data.forEach((val, i) => {
-            const x = padding.left + groupW * i + (groupW - barW) / 2;
-            const h = (Math.abs(val) / maxVal) * plotH;
-            const y = padding.top + plotH - h;
-            const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-            rect.setAttribute("x", String(x));
-            rect.setAttribute("y", String(y));
-            rect.setAttribute("width", String(barW));
-            rect.setAttribute("height", String(h));
-            rect.setAttribute("fill", ds.color ?? resolveColor(di));
-            svg.appendChild(rect);
+            const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            circle.setAttribute("cx", String(center(i)));
+            circle.setAttribute("cy", String(yFor(val / magnitude)));
+            // Bound bubble radii to the available plot rather than exceeding the SVG.
+            const r = kind === "bubble" ? Math.min(4 + Math.abs(val) * 2, Math.min(plotH, groupSize) / 2) : 4;
+            circle.setAttribute("r", String(r));
+            circle.setAttribute("fill", ds.color ?? resolveColor(di));
+            if (kind === "bubble") {
+              circle.setAttribute("fill-opacity", "0.4");
+              circle.setAttribute("stroke", ds.color ?? resolveColor(di));
+              circle.setAttribute("stroke-width", "1");
+            }
+            svg.appendChild(circle);
           });
-        } else if (chartType === "line" || chartType === "area") {
-          const points = ds.data.map((val, i) => {
-            const x = padding.left + groupW * i + groupW / 2;
-            const y = padding.top + plotH - (val / maxVal) * plotH;
-            return `${x},${y}`;
-          }).join(" ");
-          const polyline = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-          polyline.setAttribute("points", points);
-          polyline.setAttribute("fill", chartType === "area" ? (ds.color ?? resolveColor(di)) + "33" : "none");
-          polyline.setAttribute("stroke", ds.color ?? resolveColor(di));
-          polyline.setAttribute("stroke-width", "2");
-          svg.appendChild(polyline);
         }
-      });
-    } else if (m.type === "scatter") {
-      // Scatter chart
-      m.datasets.forEach((ds, di) => {
-        ds.data.forEach((val, i) => {
-          const x = padding.left + (i / (ds.data.length - 1 || 1)) * plotW;
-          const y = padding.top + plotH - (val / maxVal) * plotH;
-          const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-          circle.setAttribute("cx", String(x));
-          circle.setAttribute("cy", String(y));
-          circle.setAttribute("r", "4");
-          circle.setAttribute("fill", ds.color ?? resolveColor(di));
-          svg.appendChild(circle);
-        });
       });
     } else if (m.type === "radar") {
       // Radar chart
       const cx = m.width / 2;
       const cy = m.height / 2;
       const r = Math.min(plotW, plotH) / 2;
-      const n = m.labels.length || 1;
+      const n = categoryCount;
       // Draw axes
       m.labels.forEach((label, i) => {
         const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
@@ -377,6 +364,7 @@ export const chartModule: ModuleDescriptor = {
         text.setAttribute("x", String(x + 5));
         text.setAttribute("y", String(y));
         text.setAttribute("font-size", "10");
+        text.setAttribute("fill", "currentColor");
         text.textContent = label;
         svg.appendChild(text);
       });
@@ -384,131 +372,55 @@ export const chartModule: ModuleDescriptor = {
       m.datasets.forEach((ds, di) => {
         const points = ds.data.map((val, i) => {
           const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
-          const rr = (val / maxVal) * r;
+          const rr = fraction(val / magnitude) * r;
           return `${cx + rr * Math.cos(angle)},${cy + rr * Math.sin(angle)}`;
         }).join(" ");
         const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
         polygon.setAttribute("points", points);
-        polygon.setAttribute("fill", (ds.color ?? resolveColor(di)) + "33");
+        polygon.setAttribute("fill", ds.color ?? resolveColor(di));
+        polygon.setAttribute("fill-opacity", "0.2");
         polygon.setAttribute("stroke", ds.color ?? resolveColor(di));
         polygon.setAttribute("stroke-width", "2");
         svg.appendChild(polygon);
       });
-    } else if (m.type === "polarArea") {
-      // Polar area chart
-      const cx = m.width / 2;
-      const cy = m.height / 2;
-      const r = Math.min(plotW, plotH) / 2;
-      const values = m.datasets[0]?.data ?? [];
-      const n = values.length || 1;
-      const angleStep = (Math.PI * 2) / n;
-      const maxVal = maxAbs(values) || 1;
-
-      values.forEach((val, i) => {
-        const startAngle = i * angleStep - Math.PI / 2;
-        const endAngle = startAngle + angleStep;
-        const sliceR = (val / maxVal) * r;
-        const x1 = cx + sliceR * Math.cos(startAngle);
-        const y1 = cy + sliceR * Math.sin(startAngle);
-        const x2 = cx + sliceR * Math.cos(endAngle);
-        const y2 = cy + sliceR * Math.sin(endAngle);
-        const largeArc = angleStep > Math.PI ? 1 : 0;
-
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const d = [
-          `M ${cx} ${cy}`,
-          `L ${x1} ${y1}`,
-          `A ${sliceR} ${sliceR} 0 ${largeArc} 1 ${x2} ${y2}`,
-          "Z",
-        ].join(" ");
-        path.setAttribute("d", d);
-        path.setAttribute("fill", resolveColor(i));
-        path.setAttribute("stroke", "#fff");
-        path.setAttribute("stroke-width", "1");
-        path.setAttribute("opacity", "0.7");
-        svg.appendChild(path);
-      });
-    } else if (m.type === "pie" || m.type === "doughnut") {
-      // Pie/doughnut chart
+    } else if (m.type === "polarArea" || m.type === "pie" || m.type === "doughnut") {
       const cx = m.width / 2;
       const cy = m.height / 2;
       const r = Math.min(plotW, plotH) / 2;
       const innerR = m.type === "doughnut" ? r * (m.donutRatio ?? 0.5) : 0;
       const values = m.datasets[0]?.data ?? [];
-      const total = values.reduce((a, b) => a + b, 0) || 1;
+      const peak = maxAbs(values) || 1;
+      const total = values.reduce((sum, val) => sum + val / peak, 0);
       let startAngle = -Math.PI / 2;
-
       values.forEach((val, i) => {
-        const angle = (val / total) * Math.PI * 2;
-        const endAngle = startAngle + angle;
-        const x1 = cx + r * Math.cos(startAngle);
-        const y1 = cy + r * Math.sin(startAngle);
-        const x2 = cx + r * Math.cos(endAngle);
-        const y2 = cy + r * Math.sin(endAngle);
-        const ix1 = cx + innerR * Math.cos(startAngle);
-        const iy1 = cy + innerR * Math.sin(startAngle);
-        const ix2 = cx + innerR * Math.cos(endAngle);
-        const iy2 = cy + innerR * Math.sin(endAngle);
-        const largeArc = angle > Math.PI ? 1 : 0;
+        const polar = m.type === "polarArea";
+        const angle = polar ? 2 * Math.PI / values.length : total ? (val / peak) / total * 2 * Math.PI : 0;
+        // Polar-area slices have equal angles; their areas, not radii, encode values.
+        const sliceR = polar ? Math.sqrt(val / peak) * r : r;
+        if (angle > 0 && sliceR > innerR && val > 0) {
+          const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+          path.setAttribute("d", chartPath(cx, cy, sliceR, innerR, startAngle, angle));
+          path.setAttribute("fill", resolveColor(i));
+          path.setAttribute("stroke", "#fff");
+          path.setAttribute("stroke-width", "1");
+          if (polar) path.setAttribute("opacity", "0.7");
+          svg.appendChild(path);
 
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        const d = [
-          `M ${x1} ${y1}`,
-          `A ${r} ${r} 0 ${largeArc} 1 ${x2} ${y2}`,
-          innerR > 0 ? `L ${ix2} ${iy2}` : "",
-          innerR > 0 ? `A ${innerR} ${innerR} 0 ${largeArc} 0 ${ix1} ${iy1}` : "",
-          "Z",
-        ].filter(Boolean).join(" ");
-        path.setAttribute("d", d);
-        path.setAttribute("fill", resolveColor(i));
-        path.setAttribute("stroke", "#fff");
-        path.setAttribute("stroke-width", "1");
-        svg.appendChild(path);
-
-        startAngle = endAngle;
+          if (!polar && m.labels[i]) {
+            const mid = startAngle + angle / 2;
+            const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            const labelR = (sliceR + innerR) / 2;
+            text.setAttribute("x", String(cx + labelR * Math.cos(mid)));
+            text.setAttribute("y", String(cy + labelR * Math.sin(mid)));
+            text.setAttribute("text-anchor", "middle");
+            text.setAttribute("font-size", "10");
+            text.setAttribute("fill", "#fff");
+            text.textContent = m.labels[i] + " " + Math.round((val / peak) / total * 100) + "%";
+            svg.appendChild(text);
+          }
+        }
+        startAngle += angle;
       });
-
-      // Pie labels
-      if (m.labels.length > 0) {
-        let labelAngle = -Math.PI / 2;
-        const values = m.datasets[0]?.data ?? [];
-        const total = values.reduce((a, b) => a + b, 0) || 1;
-        values.forEach((val, i) => {
-          const angle = (val / total) * Math.PI * 2;
-          const midAngle = labelAngle + angle / 2;
-          const labelR = r * 0.7;
-          const x = cx + labelR * Math.cos(midAngle);
-          const y = cy + labelR * Math.sin(midAngle);
-          const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
-          text.setAttribute("x", String(x));
-          text.setAttribute("y", String(y));
-          text.setAttribute("text-anchor", "middle");
-          text.setAttribute("font-size", "10");
-          text.setAttribute("fill", "#fff");
-          text.textContent = m.labels[i] ?? "";
-          svg.appendChild(text);
-          labelAngle += angle;
-        });
-
-        // Pie percentage labels
-        labelAngle = -Math.PI / 2;
-        values.forEach((val, i) => {
-          const angle = (val / total) * Math.PI * 2;
-          const midAngle = labelAngle + angle / 2;
-          const labelR = r * 0.4;
-          const x = cx + labelR * Math.cos(midAngle);
-          const y = cy + labelR * Math.sin(midAngle);
-          const pctText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-          pctText.setAttribute("x", String(x));
-          pctText.setAttribute("y", String(y));
-          pctText.setAttribute("text-anchor", "middle");
-          pctText.setAttribute("font-size", "9");
-          pctText.setAttribute("fill", "#fff");
-          pctText.textContent = `${Math.round((val / total) * 100)}%`;
-          svg.appendChild(pctText);
-          labelAngle += angle;
-        });
-      }
     }
 
     // Legend for multi-dataset charts
@@ -541,6 +453,7 @@ export const chartModule: ModuleDescriptor = {
         text.setAttribute("x", String(x + 16));
         text.setAttribute("y", String(y));
         text.setAttribute("font-size", "10");
+        text.setAttribute("fill", "currentColor");
         text.textContent = ds.label;
         svg.appendChild(text);
       });
@@ -560,12 +473,16 @@ export const chartModule: ModuleDescriptor = {
     container.appendChild(tooltip);
 
     // Add hover handlers to bars for tooltip
-    const bars = svg.querySelectorAll("rect");
-    bars.forEach((bar, i) => {
+    const bars = svg.querySelectorAll("rect[data-value]");
+    bars.forEach(bar => {
       bar.addEventListener("mouseenter", (e) => {
         const val = (e.target as SVGRectElement).getAttribute("data-value");
         if (val) {
           tooltip.textContent = val;
+          const barBounds = bar.getBoundingClientRect();
+          const chartBounds = container.getBoundingClientRect();
+          tooltip.style.left = `${barBounds.left - chartBounds.left}px`;
+          tooltip.style.top = `${barBounds.top - chartBounds.top}px`;
           tooltip.style.display = "block";
         }
       });
@@ -575,26 +492,8 @@ export const chartModule: ModuleDescriptor = {
     });
 
     container.appendChild(svg);
-    (ctx.container.element as HTMLElement).appendChild(container);
-
-    const handle: RenderHandle = {
-      id: root.id,
-      update(input) {
-        const newModel = chartModule.parse(input, { type: m.type, width: m.width, height: m.height, title: m.title, xAxisLabel: m.xAxisLabel, yAxisLabel: m.yAxisLabel });
-        container.innerHTML = "";
-        chartModule.render(newModel, ctx);
-      },
-      destroy() { container.remove(); },
-    };
-    return { handle, node: root };
-  },
-  measure(_model: SemanticModel, _ctx: RenderContext, _constraints?: MeasureConstraints): MeasureResult {
-    const m = _model as ChartModel;
-    const w = m.width;
-    const h = m.height;
-    return { intrinsic: { width: w, height: h }, min: { width: 100, height: 80 }, bbox: { x: 0, y: 0, width: w, height: h } };
-  },
-};
+    return container;
+}
 
 register(chartModule);
 export default chartModule;

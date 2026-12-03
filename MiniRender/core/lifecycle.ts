@@ -1,7 +1,7 @@
 // MiniRender — Lifecycle helpers (Phase 1, Cortana)
 
-import type { ModuleKind, RenderHandle } from "./types";
-import type { RenderNode } from "./interfaces";
+import type { ModuleKind, RenderHandle } from "./types.js";
+import type { RenderNode } from "./interfaces.js";
 
 let handleCounter = 0;
 

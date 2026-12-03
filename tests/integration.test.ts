@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { getModule, listModules, hasModule } from "../MiniRender/core/registry";
+import Mini from "../index";
 
 // Import all modules to register them
 import "../MiniChart/index";
@@ -17,6 +18,10 @@ describe("Cross-module integration", () => {
     expect(hasModule("diagram")).toBe(true);
     expect(hasModule("text")).toBe(true);
     expect(hasModule("code")).toBe(true);
+  });
+
+  it("the unified entry exposes the same descriptors as the shared registry", () => {
+    for (const module of Object.values(Mini)) expect(getModule(module.id)).toBe(module);
   });
 
   it("listModules returns all six", () => {
@@ -110,11 +115,9 @@ describe("Cross-module integration", () => {
     expect((model as any).striped).toBe(false);
   });
 
-  it("chart module supports all backends", () => {
+  it("chart module declares the HTML target it actually renders into", () => {
     const chart = getModule("chart")!;
-    expect(chart.supportedBackends).toContain("html");
-    expect(chart.supportedBackends).toContain("svg");
-    expect(chart.supportedBackends).toContain("canvas");
+    expect(chart.supportedBackends).toEqual(["html"]);
   });
 
   it("chart module has version", () => {
@@ -130,7 +133,6 @@ describe("Cross-module integration", () => {
   it("chart module has render and measure capabilities", () => {
     const chart = getModule("chart")!;
     expect(chart.capabilities).toContain("render:html");
-    expect(chart.capabilities).toContain("render:svg");
     expect(chart.capabilities).toContain("measure:intrinsic");
   });
 
@@ -139,29 +141,17 @@ describe("Cross-module integration", () => {
     expect(table.capabilities).toContain("perf:virtualize");
   });
 
-  it("table module supports html and svg backends", () => {
+  it("table module declares the HTML target it actually renders into", () => {
     const table = getModule("table")!;
-    expect(table.supportedBackends).toContain("html");
-    expect(table.supportedBackends).toContain("svg");
+    expect(table.supportedBackends).toEqual(["html"]);
   });
 
-  it("modules have a11y capabilities", () => {
-    const modules = ["chart", "table", "math", "diagram", "text", "code"];
+  it("modules with labeled accessible output declare ARIA capabilities", () => {
+    const modules = ["chart", "table", "math", "text"];
     for (const id of modules) {
       const mod = getModule(id)!;
       expect(mod.capabilities).toContain("a11y:aria");
     }
-  });
-
-  it("chart has perf capabilities", () => {
-    const chart = getModule("chart")!;
-    expect(chart.capabilities).toContain("perf:stream");
-    expect(chart.capabilities).toContain("perf:incremental");
-  });
-
-  it("table has virtualization capability", () => {
-    const table = getModule("table")!;
-    expect(table.capabilities).toContain("perf:virtualize");
   });
 
   it("text has streaming capability", () => {

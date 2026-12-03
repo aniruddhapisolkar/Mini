@@ -6,33 +6,49 @@ Unified rendering library: one engine (MiniRender), six modules (MiniDiagram, Mi
 
 ## Install
 
+Build the current development version from this repository:
+
 ```bash
-npm install mini
+npm ci
+npm run build:prod
 ```
 
 ## Usage
 
 ```ts
-import Mini from "mini";
+import Mini, {
+  htmlBackend, createScope, DefaultDiagnostics, DefaultScheduler,
+  DefaultCache, DefaultResourceManager,
+} from "mini";
 
-Mini.text.render(markdown, container);
-Mini.code.render(source, { language: "typescript" }, container);
-Mini.math.render(latex, container);
-Mini.diagram.render(source, container);
-Mini.chart.render(spec, container);
-Mini.table.render(data, container);
+const ctx = {
+  backend: htmlBackend,
+  container: htmlBackend.createTarget(container),
+  scope: createScope("example"),
+  resources: new DefaultResourceManager(),
+  scheduler: new DefaultScheduler(),
+  cache: new DefaultCache(),
+  diagnostics: new DefaultDiagnostics(),
+  mode: "sync" as const,
+};
+
+const model = Mini.text.parse(markdown);
+const { handle } = Mini.text.render(model, ctx);
+handle.update("Updated **Markdown**");
+handle.destroy();
 ```
 
 ## Selective imports
 
 ```ts
-import { text } from "mini/text";
-import { code } from "mini/code";
+import { textModule } from "mini/text";
+import { codeModule } from "mini/code";
 ```
 
 ## Standalone HTML
 
-All modules are tree-shakeable and can be bundled into a single offline HTML file.
+`npm run build:bundle` produces self-contained, minified ES module bundles in `dist-bundle/`.
+See `next-steps.md` for the current limitations and remaining compatibility work.
 
 ## Development
 
@@ -45,4 +61,3 @@ npm run bench
 ## License
 
 MIT
-```

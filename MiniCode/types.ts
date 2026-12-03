@@ -36,6 +36,7 @@ export interface CodeToken {
 export interface CodeModel {
   kind: "code";
   version: number;
+  metadata?: Record<string, unknown>;
   source: string;
   language: string;
   tokens: CodeToken[];

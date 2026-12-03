@@ -2,13 +2,12 @@
 
 import type {
   ModuleKind, MeasureConstraints, MeasureResult, Size, RenderHandle,
-} from "../MiniRender/core/types";
+} from "../MiniRender/core/types.js";
 import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
-} from "../MiniRender/core/interfaces";
-import { register } from "../MiniRender/core/registry";
-import { Lexer} from "./lexer.js";
-import {Parser, ParseError} from "./parser.js";
+} from "../MiniRender/core/interfaces.js";
+import { register } from "../MiniRender/core/registry.js";
+import {Parser} from "./parser.js";
 import {buildHTML} from "./buildHTML.js";
 import {buildMathML} from "./buildMathML.js";
 import type {Expression} from "./nodes.js";
@@ -53,11 +52,9 @@ export function renderToHTML(latex: string, options: MathOptions = {}): string {
   const { expr, error } = parseLatex(latex, options);
   if (error) {
     const color = options.errorColor ?? "#cc0000";
-    return `<span class="katex-error" style="color:${color}">${escapeHtml(latex)}</span>`;
+    return `<span class="katex-error" style="color:${escapeHtml(color)}">${escapeHtml(latex)}</span>`;
   }
-  const html = buildHTML(expr!, { ...options, displayMode: options.displayMode ?? false });
-  // copy-tex: expose original LaTeX on the root span
-  return html.replace(/^<span class="katex">/, `<span class="katex" data-latex="${escapeHtml(latex)}">`);
+  return buildHTML(expr!, options, latex);
 }
 
 export function renderToMathML(latex: string, options: MathOptions = {}): string {
@@ -70,8 +67,8 @@ export const mathModule: ModuleDescriptor = {
   id: "math",
   name: "MiniMath",
   version: "0.1.0-phase2",
-  capabilities: ["render:html", "render:svg", "measure:intrinsic", "compose:embed", "a11y:aria", "a11y:screenreader", "export:svg", "export:json"],
-  supportedBackends: ["html", "svg"],
+  capabilities: ["render:html", "measure:intrinsic", "compose:embed", "a11y:aria", "a11y:screenreader"],
+  supportedBackends: ["html"],
   parse(input: unknown, options?: unknown): MathModel {
     const latex = String(input ?? "");
     const opts = (options as MathOptions) ?? {};
@@ -88,14 +85,19 @@ export const mathModule: ModuleDescriptor = {
     wrapper.setAttribute("role", "math");
     wrapper.setAttribute("aria-label", m.latex);
     wrapper.setAttribute("data-latex", m.latex);
-    if (m.error) {
-      wrapper.style.color = opts.errorColor ?? "#cc0000";
-      wrapper.textContent = m.latex;
-    } else {
-      const html = buildHTML(m.parsed!, { ...opts, displayMode: opts.displayMode ?? false });
-      const mathml = buildMathML(m.parsed!, opts.displayMode ?? false, m.latex);
-      wrapper.innerHTML = `<span class="katex-mathml" style="position:absolute;clip:rect(1px,1px,1px,1px);">${mathml}</span><span class="katex-html" aria-hidden="true">${extractInner(html)}</span>`;
-    }
+    const paint = () => {
+      wrapper.setAttribute("aria-label", m.latex);
+      wrapper.setAttribute("data-latex", m.latex);
+      node.metadata = { latex: m.latex };
+      if (m.error) {
+        wrapper.style.color = opts.errorColor ?? "#cc0000";
+        wrapper.textContent = m.latex;
+      } else {
+        wrapper.style.color = "";
+        wrapper.innerHTML = buildHTML(m.parsed!, opts, m.latex);
+      }
+    };
+    paint();
     container.appendChild(wrapper);
     const handle: RenderHandle = {
       id: node.id,
@@ -105,8 +107,7 @@ export const mathModule: ModuleDescriptor = {
         m.latex = newLatex;
         if (expr) m.parsed = expr; else delete m.parsed;
         if (error) m.error = error; else delete m.error;
-        if (error) { wrapper.style.color = opts.errorColor ?? "#cc0000"; wrapper.textContent = newLatex; }
-        else { wrapper.innerHTML = `<span class="katex-mathml" style="position:absolute;clip:rect(1px,1px,1px,1px);">${buildMathML(expr!, opts.displayMode ?? false, newLatex)}</span><span class="katex-html" aria-hidden="true">${extractInner(buildHTML(expr!, { ...opts, displayMode: opts.displayMode ?? false }))}</span>`; }
+        paint();
       },
       destroy() { wrapper.remove(); },
     };
@@ -251,8 +252,4 @@ export function createMathStream(container: HTMLElement, options: MathOptions = 
 
 export default mathModule;
 
-function escapeHtml(s: string): string { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
-function extractInner(html: string): string {
-  const m = html.match(/katex-html" aria-hidden="true">([\s\S]*)<\/span><\/span>$/);
-  return m ? m[1]! : html;
-}
+function escapeHtml(s: string): string { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }

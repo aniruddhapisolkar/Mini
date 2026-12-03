@@ -1,12 +1,12 @@
 import * as esbuild from "esbuild";
-import { readdirSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join } from "path";
 
 const outDir = "dist-bundle";
-try { rmSync(outDir, { recursive: true }); } catch {}
 mkdirSync(outDir, { recursive: true });
 
 const entries = [
+  { name: "mini", entry: "index.ts" },
   { name: "render", entry: "MiniRender/index.ts" },
   { name: "math", entry: "MiniMath/index.ts" },
   { name: "diagram", entry: "MiniDiagram/index.ts" },
@@ -29,7 +29,6 @@ for (const e of entries) {
     sourcemap: false,
     logLevel: "silent",
   });
-  const { statSync } = await import("fs");
   const size = statSync(join(outDir, `${e.name}.mjs`)).size;
   console.log(`${e.name}: ${size} bytes`);
 }

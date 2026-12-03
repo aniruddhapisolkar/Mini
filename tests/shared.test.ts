@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { transformPoint, rectUnion, distance, lerp, clamp } from "../MiniRender/geometry/index";
+import { DefaultResourceManager, resolveBackend } from "../MiniRender/index";
 
 describe("geometry", () => {
   it("transforms a point", () => {
@@ -14,5 +15,23 @@ describe("geometry", () => {
     expect(clamp(5, 0, 3)).toBe(3);
     expect(lerp(0, 10, 0.5)).toBe(5);
     expect(distance({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5);
+  });
+});
+
+describe("shared rendering contracts", () => {
+  it("does not select a backend unsupported by the module", () => {
+    expect(resolveBackend("svg", ["canvas"], ["html", "svg"])).toBeNull();
+    expect(resolveBackend("svg", ["canvas", "html"], ["html", "svg"])).toBe("html");
+  });
+
+  it("retains acquired resources until the last consumer releases them", () => {
+    const resources = new DefaultResourceManager();
+    const value = {};
+    expect(resources.acquire("font", () => value)).toBe(value);
+    expect(resources.acquire("font", () => ({}))).toBe(value);
+    resources.release("font");
+    expect(resources.has("font")).toBe(true);
+    resources.release("font");
+    expect(resources.has("font")).toBe(false);
   });
 });

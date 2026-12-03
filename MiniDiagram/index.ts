@@ -2,11 +2,11 @@
 
 import type {
   ModuleKind, MeasureConstraints, MeasureResult, Size, RenderHandle,
-} from "../MiniRender/core/types";
+} from "../MiniRender/core/types.js";
 import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
-} from "../MiniRender/core/interfaces";
-import { register } from "../MiniRender/core/registry";
+} from "../MiniRender/core/interfaces.js";
+import { register } from "../MiniRender/core/registry.js";
 import { renderToHTML } from "../MiniMath/index.js";
 
 interface DiagramNode { id: string; label: string; shape: string; x: number; y: number; w: number; h: number; }
@@ -14,21 +14,21 @@ interface DiagramEdge { from: string; to: string; label?: string; style: "solid"
 interface Subgraph { id: string; title: string; nodes: string[]; }
 interface DiagramModel extends SemanticModel { kind: "diagram"; diagramType: "flowchart" | "sequence" | "mindmap" | "pie" | "gantt" | "state" | "er" | "class"; direction: "TD"|"LR"|"BT"|"RL"; nodes: DiagramNode[]; edges: DiagramEdge[]; subgraphs: Subgraph[]; sequence?: { participants: string[]; messages: { from: string; to: string; text: string; style: "solid" | "dashed"; }[]; }; pie?: { title: string; slices: { label: string; value: number }[]; }; gantt?: { title: string; tasks: { name: string; id: string; start: number; duration: number }[]; }; er?: { entities: string[]; relations: { from: string; to: string; label: string; cardinality: string }[]; }; classd?: { classes: { name: string; members: string[] }[]; relations: { from: string; to: string; type: string }[]; }; }
 
-function parseNodeToken(tok: string): { id: string; label: string; shape: string } {
+function parseNodeToken(tok: string): { id: string; label: string; shape: string; explicit?: boolean } {
   tok = tok.trim();
   const m = tok.match(/^(\w+)(.*)$/);
   const id = m ? m[1]! : tok;
   const rest = m ? m[2]!.trim() : "";
   if (!rest) return { id, label: id, shape: "rect" };
-  if (rest.startsWith("([") && rest.endsWith("])")) return { id, label: rest.slice(2, -2), shape: "stadium" };
+  if (rest.startsWith("([") && rest.endsWith("])")) return { id, label: rest.slice(2, -2), shape: "stadium", explicit: true };
   if (rest.startsWith("((") && rest.endsWith("))")) return { id, label: rest.slice(2, -2), shape: "circle" };
   if (rest.startsWith("{{") && rest.endsWith("}}")) return { id, label: rest.slice(2, -2), shape: "hexagon" };
   if (rest.startsWith("[/") && rest.endsWith("/]")) return { id, label: rest.slice(2, -2), shape: "parallelogram" };
-  if (rest.startsWith("[") && rest.endsWith("]")) return { id, label: rest.slice(1, -1), shape: "rect" };
+  if (rest.startsWith("[[") && rest.endsWith("]]")) return { id, label: rest.slice(2, -2), shape: "rect", explicit: true };
+  if (rest.startsWith("[") && rest.endsWith("]")) return { id, label: rest.slice(1, -1), shape: "rect", explicit: true };
   if (rest.startsWith("(") && rest.endsWith(")")) return { id, label: rest.slice(1, -1), shape: "round" };
   if (rest.startsWith("{") && rest.endsWith("}")) return { id, label: rest.slice(1, -1), shape: "diamond" };
   if (rest.startsWith(">") && rest.endsWith("]")) return { id, label: rest.slice(1, -1), shape: "rect" };
-  if (rest.startsWith("[[") && rest.endsWith("]]")) return { id, label: rest.slice(2, -2), shape: "rect" };
   return { id, label: rest || id, shape: "rect" };
 }
 
@@ -111,8 +111,8 @@ export function parseDiagram(source: string): DiagramModel {
 
       const leftNode = parseNodeToken(left);
       const rightNode = parseNodeToken(right);
-      ensureNode(leftNode.id, leftNode.label, leftNode.shape);
-      ensureNode(rightNode.id, rightNode.label, rightNode.shape);
+      ensureNode(leftNode.id, leftNode.explicit || leftNode.label !== leftNode.id || leftNode.shape !== "rect" ? leftNode.label : undefined, leftNode.shape);
+      ensureNode(rightNode.id, rightNode.explicit || rightNode.label !== rightNode.id || rightNode.shape !== "rect" ? rightNode.label : undefined, rightNode.shape);
       edges.push({ from: leftNode.id, to: rightNode.id, ...(label !== undefined ? { label } : {}), style, arrow });
       if (currentSub) { if (!currentSub.nodes.includes(leftNode.id)) currentSub.nodes.push(leftNode.id); if (!currentSub.nodes.includes(rightNode.id)) currentSub.nodes.push(rightNode.id); }
       continue;
@@ -120,7 +120,7 @@ export function parseDiagram(source: string): DiagramModel {
 
     const nodeTok = parseNodeToken(line);
     if (nodeTok.id) {
-      ensureNode(nodeTok.id, nodeTok.label, nodeTok.shape);
+      ensureNode(nodeTok.id, nodeTok.explicit || nodeTok.label !== nodeTok.id || nodeTok.shape !== "rect" ? nodeTok.label : undefined, nodeTok.shape);
       if (currentSub && !currentSub.nodes.includes(nodeTok.id)) currentSub.nodes.push(nodeTok.id);
     }
   }
@@ -160,10 +160,11 @@ export function parsePieDiagram(source: string): DiagramModel {
   const slices: { label: string; value: number }[] = [];
   let title = "";
   for (const line of lines) {
-    if (/^pie\b/i.test(line)) continue;
+    const header = line.match(/^pie(?:\s+title\s+(.+))?$/i);
+    if (header) { if (header[1]) title = header[1].trim(); continue; }
     const tm = line.match(/^title\s+(.+)$/i); if (tm) { title = tm[1]!.trim(); continue; }
-    const m = line.match(/^"([^"]+)"\s*:\s*([\d.]+)$/);
-    if (m) slices.push({ label: m[1]!, value: parseFloat(m[2]!) });
+    const m = line.match(/^"([^"]+)"\s*:\s*(\d+(?:\.\d+)?|\.\d+)$/);
+    if (m && Number.isFinite(Number(m[2]))) slices.push({ label: m[1]!, value: Number(m[2]) });
   }
   return { kind: "diagram", version: 1, diagramType: "pie", direction: "TD", layout: "layered", nodes: [], edges: [], subgraphs: [], pie: { title, slices } } as any;
 }
@@ -238,7 +239,7 @@ export function parseClassDiagram(source: string): DiagramModel {
   let current: string | null = null;
   for (const line of lines) {
     if (/^classDiagram\b/i.test(line)) continue;
-    const cm = line.match(/^class\s+(\w+)\s*\{?$/); if (cm) { if (!classes.has(cm[1]!)) classes.set(cm[1]!, []); current = cm[1]!; continue; }
+    const cm = line.match(/^class\s+(\w+)\s*(\{)?$/); if (cm) { if (!classes.has(cm[1]!)) classes.set(cm[1]!, []); current = cm[2] ? cm[1]! : null; continue; }
     if (line === "}") { current = null; continue; }
     if (current && line !== "}") { classes.get(current)!.push(line); continue; }
     const rm = line.match(/^(\w+)\s*(<\|--|--\*>|\*--|o--|--|\.\.>|<\.\.)\s*(\w+)$/);
@@ -247,8 +248,9 @@ export function parseClassDiagram(source: string): DiagramModel {
   }
   const nodes = Array.from(classes.keys()).map((name) => {
     const members = classes.get(name)!;
-    const h = 24 + members.length * 14;
-    return { id: name, label: name, shape: "rect", x: 0, y: 0, w: Math.max(100, name.length*8+40), h };
+    const h = 26 + members.length * 14;
+    const w = members.reduce((width, member) => Math.max(width, member.length * 6 + 12), Math.max(100, name.length*8+40));
+    return { id: name, label: name, shape: "rect", x: 0, y: 0, w, h };
   });
   const edges: DiagramEdge[] = relations.map(r => ({ from: r.from, to: r.to, label: r.type, style: "solid" as const, arrow: true }));
   return { kind: "diagram", version: 1, diagramType: "class", direction: "TD", layout: "layered", nodes, edges, subgraphs: [], classd: { classes: Array.from(classes.entries()).map(([name, members]) => ({ name, members })), relations } } as any;
@@ -287,61 +289,80 @@ export function layout(model: DiagramModel) {
   const byId = new Map(nodes.map(n => [n.id, n]));
   const dir = model.direction;
   const horizontal = dir === "LR" || dir === "RL";
-  const succ = new Map<string, string[]>();
   const pred = new Map<string, string[]>();
-  for (const n of nodes) { succ.set(n.id, []); pred.set(n.id, []); }
-  for (const e of model.edges) {
-    succ.get(e.from)?.push(e.to);
-    pred.get(e.to)?.push(e.from);
-  }
+  for (const n of nodes) pred.set(n.id, []);
+  for (const e of model.edges) if (byId.has(e.from)) pred.get(e.to)?.push(e.from);
   const rank = new Map<string, number>();
   const visiting = new Set<string>();
-  function computeRank(id: string): number {
-    if (rank.has(id)) return rank.get(id)!;
-    if (visiting.has(id)) return 0; // cycle
-    visiting.add(id);
-    const ps = pred.get(id) ?? [];
-    let r = 0;
-    for (const p of ps) r = Math.max(r, computeRank(p) + 1);
-    visiting.delete(id);
-    rank.set(id, r);
-    return r;
-  }
-  for (const n of nodes) computeRank(n.id);
-  const ranks = new Map<number, string[]>();
+  // Explicit DFS stack prevents a long dependency chain exhausting the call stack.
   for (const n of nodes) {
-    const r = rank.get(n.id)!;
-    if (!ranks.has(r)) ranks.set(r, []);
-    ranks.get(r)!.push(n.id);
-  }
-  const maxRank = Math.max(...Array.from(ranks.keys()), 0);
-  const gapX = horizontal ? 120 : 60;
-  const gapY = horizontal ? 60 : 80;
-  for (let r = 0; r <= maxRank; r++) {
-    const ids = ranks.get(r) ?? [];
-    for (let i = 0; i < ids.length; i++) {
-      const n = byId.get(ids[i]!)!;
-      if (horizontal) {
-        n.x = 40 + r * gapX;
-        n.y = 40 + i * gapY;
+    if (rank.has(n.id)) continue;
+    const stack = [{ id: n.id, next: 0, rank: 0 }];
+    visiting.add(n.id);
+    while (stack.length) {
+      const frame = stack[stack.length - 1]!;
+      const parents = pred.get(frame.id)!;
+      if (frame.next < parents.length) {
+        const parent = parents[frame.next++]!;
+        const knownRank = rank.get(parent);
+        if (knownRank !== undefined) frame.rank = Math.max(frame.rank, knownRank + 1);
+        else if (!visiting.has(parent)) {
+          visiting.add(parent);
+          stack.push({ id: parent, next: 0, rank: 0 });
+        }
       } else {
-        n.x = 40 + i * gapX;
-        n.y = 40 + r * gapY;
+        rank.set(frame.id, frame.rank);
+        visiting.delete(frame.id);
+        stack.pop();
+        const child = stack[stack.length - 1];
+        if (child) child.rank = Math.max(child.rank, frame.rank + 1);
       }
     }
   }
-  // center each rank
-  for (let r = 0; r <= maxRank; r++) {
-    const ids = ranks.get(r) ?? [];
-    if (horizontal) continue;
-    const totalW = ids.reduce((s, id) => s + byId.get(id)!.w, 0) + (ids.length - 1) * 20;
-    let cx = Math.max(40, (400 - totalW) / 2);
-    for (const id of ids) {
-      const n = byId.get(id)!;
-      n.x = cx;
-      cx += n.w + 20;
+  const ranks = new Map<number, DiagramNode[]>();
+  for (const n of nodes) {
+    const r = rank.get(n.id)!;
+    if (!ranks.has(r)) ranks.set(r, []);
+    ranks.get(r)!.push(n);
+  }
+  const ordered = Array.from(ranks.entries()).sort(([a], [b]) => a - b).map(([, layer]) => layer);
+  const breadth = (layer: DiagramNode[]) =>
+    layer.reduce((sum, n) => sum + (horizontal ? n.h : n.w) + 20, -20);
+  const maxBreadth = ordered.reduce((max, layer) => Math.max(max, breadth(layer)), 0);
+  let offset = 40;
+  for (const layer of ordered) {
+    let cross = 40 + (maxBreadth - breadth(layer)) / 2;
+    let thickness = 0;
+    for (const n of layer) {
+      n.x = horizontal ? offset : cross;
+      n.y = horizontal ? cross : offset;
+      cross += (horizontal ? n.h : n.w) + 20;
+      thickness = Math.max(thickness, horizontal ? n.w : n.h);
+    }
+    offset += thickness + 48;
+  }
+  if (dir === "BT" || dir === "RL") {
+    const limit = offset - 48 + 40;
+    for (const n of nodes) {
+      if (horizontal) n.x = limit - n.x - n.w;
+      else n.y = limit - n.y - n.h;
     }
   }
+}
+
+const arrowDefinition = '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>';
+
+function edgeEndpoints(a: DiagramNode, b: DiagramNode): [number, number, number, number] {
+  const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
+  const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+  const dx = bx - ax, dy = by - ay;
+  if (dx === 0 && dy === 0) return [ax, ay, bx, by];
+  const factor = (n: DiagramNode): number => {
+    const x = Math.abs(dx) / (n.w / 2), y = Math.abs(dy) / (n.h / 2);
+    return 1 / (n.shape === "diamond" ? x + y : n.shape === "circle" ? Math.hypot(x, y) : Math.max(x, y));
+  };
+  const f = factor(a), g = factor(b);
+  return [ax + dx * f, ay + dy * f, bx - dx * g, by - dy * g];
 }
 
 export function renderSVG(model: DiagramModel): string {
@@ -359,12 +380,11 @@ export function renderSVG(model: DiagramModel): string {
   const h = Math.max(200, maxY + 40);
   const parts: string[] = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mini-diagram">`);
-  parts.push(`<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>`);
+  parts.push(arrowDefinition);
   for (const e of model.edges) {
     const a = byId.get(e.from); const b = byId.get(e.to);
     if (!a || !b) continue;
-    const ax = a.x + a.w / 2, ay = a.y + a.h / 2;
-    const bx = b.x + b.w / 2, by = b.y + b.h / 2;
+    const [ax, ay, bx, by] = edgeEndpoints(a, b);
     const dash = e.style === "dashed" ? "stroke-dasharray:4,3;" : e.style === "dotted" ? "stroke-dasharray:2,2;" : "";
     const sw = e.style === "thick" ? 2.5 : 1.5;
     const marker = e.arrow ? " marker-end=\"url(#arrow)\"" : "";
@@ -411,6 +431,7 @@ function renderSequenceSVG(model: DiagramModel): string {
   const h = Math.max(200, top + seq.messages.length * msgH + 60);
   const parts: string[] = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mini-diagram mini-sequence">`);
+  parts.push(arrowDefinition);
   // participant boxes + lifelines
   const xOf = (name: string) => 40 + participants.indexOf(name) * colW + colW / 2;
   for (let i = 0; i < n; i++) {
@@ -439,7 +460,7 @@ function renderSequenceSVG(model: DiagramModel): string {
 function renderPieSVG(model: any): string {
   const pie = model.pie;
   const slices = pie.slices as { label: string; value: number }[];
-  const total = slices.reduce((s: number, sl: any) => s + sl.value, 0) || 1;
+  const total = slices.reduce((s: number, sl: any) => s + sl.value, 0);
   const w = 320, h = 260;
   const cx = w/2, cy = h/2 + 10, r = 90;
   const colors = ["#4e79a7","#f28e2b","#e15759","#76b7b2","#59a14f","#edc948","#b07aa1","#ff9da7","#9c755f","#bab0ac"];
@@ -448,12 +469,15 @@ function renderPieSVG(model: any): string {
   if (pie.title) parts.push(`<text x="${w/2}" y="20" text-anchor="middle" font-size="14" fill="currentColor">${escapeXml(pie.title)}</text>`);
   let angle = -Math.PI/2;
   slices.forEach((sl, i) => {
+    if (sl.value <= 0 || total <= 0) return;
     const frac = sl.value / total;
     const a2 = angle + frac * Math.PI * 2;
     const x1 = cx + r * Math.cos(angle), y1 = cy + r * Math.sin(angle);
     const x2 = cx + r * Math.cos(a2), y2 = cy + r * Math.sin(a2);
     const large = frac > 0.5 ? 1 : 0;
-    const d = `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
+    const d = frac >= 1
+      ? `M ${x1} ${y1} A ${r} ${r} 0 0 1 ${2 * cx - x1} ${2 * cy - y1} A ${r} ${r} 0 0 1 ${x1} ${y1} Z`
+      : `M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2} Z`;
     parts.push(`<path d="${d}" fill="${colors[i % colors.length]}" stroke="white" stroke-width="1"/>`);
     // label
     const mid = angle + frac * Math.PI;
@@ -499,11 +523,11 @@ function renderErSVG(model: any): string {
   const h = Math.max(120, maxY + 40);
   const parts: string[] = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mini-diagram mini-er">`);
+  parts.push(arrowDefinition);
   for (const e of er.relations) {
     const a = byId.get(e.from) as any, b = byId.get(e.to) as any;
     if (!a || !b) continue;
-    const ax = a.x + a.w/2, ay = a.y + a.h/2;
-    const bx = b.x + b.w/2, by = b.y + b.h/2;
+    const [ax, ay, bx, by] = edgeEndpoints(a, b);
     parts.push(`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>`);
     if (e.label) {
       const mx = (ax+bx)/2, my = (ay+by)/2;
@@ -529,11 +553,11 @@ function renderClassSVG(model: any): string {
   const h = Math.max(120, maxY + 40);
   const parts: string[] = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mini-diagram mini-class">`);
+  parts.push(arrowDefinition);
   for (const e of model.edges) {
     const a = byId.get(e.from) as any, b = byId.get(e.to) as any;
     if (!a || !b) continue;
-    const ax = a.x + a.w/2, ay = a.y + a.h/2;
-    const bx = b.x + b.w/2, by = b.y + b.h/2;
+    const [ax, ay, bx, by] = edgeEndpoints(a, b);
     parts.push(`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="currentColor" stroke-width="1.5" marker-end="url(#arrow)"/>`);
   }
   for (const cls of cd.classes) {
@@ -556,13 +580,13 @@ export const diagramModule: ModuleDescriptor = {
   id: "diagram",
   name: "MiniDiagram",
   version: "0.1.0-phase2",
-  capabilities: ["render:html", "render:svg", "measure:intrinsic", "compose:embed", "a11y:aria", "export:svg", "export:png", "export:json"],
-  supportedBackends: ["html", "svg"],
+  capabilities: ["render:html", "measure:intrinsic", "compose:embed", "export:svg"],
+  supportedBackends: ["html"],
   parse(input: unknown): DiagramModel {
     return parseDiagram(String(input ?? ""));
   },
   render(model: SemanticModel, ctx: RenderContext): RenderResult {
-    const m = model as DiagramModel;
+    let m = model as DiagramModel;
     const node: RenderNode = { id: "diagram-root", kind: "group", children: [] };
     const container = ctx.container.element as HTMLElement;
     const wrapper = document.createElement("div");
@@ -573,7 +597,7 @@ export const diagramModule: ModuleDescriptor = {
       id: node.id,
       update(input) {
         const newModel = parseDiagram(String(input ?? ""));
-        m.direction = newModel.direction; m.nodes = newModel.nodes; m.edges = newModel.edges; m.subgraphs = newModel.subgraphs;
+        m = newModel;
         wrapper.innerHTML = renderSVG(m);
       },
       destroy() { wrapper.remove(); },
@@ -614,15 +638,15 @@ export const diagramModule: ModuleDescriptor = {
     }
     if (m.diagramType === "sequence") {
       const seq = m.sequence!;
-      const w = Math.max(120, seq.participants.length * 140 + 40);
-      const h = Math.max(80, 60 + seq.messages.length * 40 + 60);
+      const w = Math.max(300, seq.participants.length * 140 + 40);
+      const h = Math.max(200, 60 + seq.messages.length * 40 + 60);
       return { intrinsic: { width: w, height: h }, min: { width: 80, height: 40 }, bbox: { x: 0, y: 0, width: w, height: h } };
     }
     layout(m);
     let maxX = 0, maxY = 0;
     for (const n of m.nodes) { maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); }
-    const w = Math.max(120, maxX + 40);
-    const h = Math.max(80, maxY + 40);
+    const w = Math.max(300, maxX + 40);
+    const h = Math.max(200, maxY + 40);
     return { intrinsic: { width: w, height: h }, min: { width: 80, height: 40 }, bbox: { x: 0, y: 0, width: w, height: h } };
   },
   dispose(instance) { instance.destroy(); },

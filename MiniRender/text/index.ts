@@ -73,10 +73,13 @@ const ENTITY_MAP: Record<string, string> = {
 };
 
 export function decodeHtmlEntities(input: string): string {
-  return input.replace(/&(?:#(\d+)|#x([0-9a-fA-F]+)|([a-zA-Z]+));/g, (_m, dec, hex, name) => {
-    if (dec) return String.fromCodePoint(parseInt(dec, 10));
-    if (hex) return String.fromCodePoint(parseInt(hex, 16));
-    if (name && ENTITY_MAP[name]) return ENTITY_MAP[name];
+  return input.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z]+));/g, (_m, dec, hex, name) => {
+    if (dec || hex) {
+      const value = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+      return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
+        ? String.fromCodePoint(value) : "\uFFFD";
+    }
+    if (name && Object.hasOwn(ENTITY_MAP, name)) return ENTITY_MAP[name]!;
     return _m;
   });
 }
@@ -105,72 +108,81 @@ const DEFAULT_ALLOWED_TAGS = [
 const DEFAULT_ALLOWED_ATTRS: Record<string, string[]> = {
   a: ["href", "title", "target", "rel"],
   img: ["src", "alt", "title", "width", "height"],
-  "*": ["class", "id", "style", "lang", "dir"],
+  "*": ["class", "id", "lang", "dir"],
   td: ["colspan", "rowspan"],
   th: ["colspan", "rowspan", "scope"],
   col: ["span", "width"],
   ol: ["start", "type"],
 };
 
-export function sanitizeHtml(input: string, _options: SanitizeOptions = {}): string {
-  // Raw HTML in Markdown is passed through verbatim (CommonMark semantics),
-  // with dangerous constructs scrubbed: drop-tags and their content, event
-  // handler attributes, and unsafe URL schemes. Attribute values are kept
-  // as authored (entity references stay intact; only quotes are escaped
-  // when the attribute is re-quoted).
-  const dropTags = new Set(["script", "style", "iframe", "object", "embed", "form", "input", "textarea", "select", "button"]);
-  const urlAttrs = new Set(["href", "src", "action", "formaction", "xlink:href", "srcdoc"]);
-  const unsafeUrl = /^\s*(?:javascript|vbscript|data\s*:\s*text\/html)/i;
+/** Only relative URLs and ordinary navigational protocols are accepted. */
+export function isSafeUrl(url: string): boolean {
+  const normalized = url.replace(/[\u0000-\u0020\u007f]/g, "");
+  const prefix = normalized.split(/[/?#]/, 1)[0] ?? "";
+  if (!prefix.includes(":")) return true;
+  return /^(?:https?|mailto|tel|ftp):/i.test(normalized);
+}
 
-  // find dangerous attributes to remove from a tag string
-  const scrubAttrs = (tag: string): string => {
-    let out = tag;
-    // event handlers and other unsafe attribute names
-    out = out.replace(/\s(?:on[a-zA-Z]+|srcdoc|formaction)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?/gi, "");
-    // unsafe URL schemes
-    out = out.replace(/(\s(?:href|src|action|xlink:href)\s*=\s*)("[^"]*"|'[^']*'|[^\s>]*)/gi, (mm, name, val) => {
-      const inner = val.startsWith('"') || val.startsWith("'") ? val.slice(1, -1) : val;
-      if (unsafeUrl.test(inner)) return "";
-      return mm;
-    });
-    // style with dangerous content
-    out = out.replace(/\sstyle\s*=\s*("[^"]*"|'[^']*')/gi, (mm, val) => {
-      const inner = val.slice(1, -1);
-      if (/expression|javascript|url\s*\(/i.test(inner)) return "";
-      return mm;
-    });
-    return out;
-  };
+const SAFE_TAGS = new Set(DEFAULT_ALLOWED_TAGS);
+const DROP_TAGS = new Set(["script", "style", "iframe", "object", "form", "textarea", "select", "button", "svg", "math", "template", "noscript", "title", "xmp", "plaintext"]);
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
 
-  let result = "";
-  let i = 0;
-  const re = /<\/?([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*>/g;
-  let pos = 0;
-  let m: RegExpExecArray | null;
-  let dropDepth = 0;
-  while ((m = re.exec(input)) !== null) {
-    if (m.index > pos) {
-      const text = input.slice(pos, m.index);
-      if (dropDepth === 0) result += text;
-    }
-    const full = m[0];
-    const tagName = (m[1] ?? "").toLowerCase();
-    const closing = full.startsWith("</");
-    pos = m.index + full.length;
-    if (dropTags.has(tagName)) {
-      if (closing) {
-        if (dropDepth > 0) dropDepth--;
-      } else {
-        dropDepth++;
+export function sanitizeHtml(input: string, options: SanitizeOptions = {}): string {
+  const tags = options.allowedTags ? new Set(options.allowedTags.map(t => t.toLowerCase())) : SAFE_TAGS;
+  const attrs = options.allowedAttrs ?? DEFAULT_ALLOWED_ATTRS;
+  // Scan whole quoted attribute values; reconstruct only recognized, inert HTML.
+  const tokens = /<!--[\s\S]*?-->|<\/?([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^'"<>])*)>|</g;
+  const attribute = /\s+([a-zA-Z_][\w.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+)))?/gy;
+  let result = "", pos = 0;
+  const dropped: string[] = [];
+  for (const match of input.matchAll(tokens)) {
+    const start = match.index!;
+    if (!dropped.length) result += input.slice(pos, start);
+    pos = start + match[0].length;
+    const name = match[1]?.toLowerCase();
+    if (!name) {
+      if (!dropped.length) {
+        if (match[0] === "<") result += "&lt;";
+        else {
+          const content = match[0].slice(4, -3);
+          if (!content.startsWith(">") && !content.startsWith("->") && !content.includes("--") && !content.endsWith("-")) result += match[0];
+        }
       }
       continue;
     }
-    if (dropDepth > 0) continue;
-    result += closing ? full : scrubAttrs(full);
+    const closing = match[0].startsWith("</");
+    const allowed = SAFE_TAGS.has(name) && tags.has(name);
+    if (closing && name === dropped.at(-1)) { dropped.pop(); continue; }
+    if (!closing && !VOID_TAGS.has(name) && (DROP_TAGS.has(name) || (!allowed && options.dropContent))) {
+      dropped.push(name); continue;
+    }
+    if (dropped.length || !allowed) continue;
+    if (closing) { if (!VOID_TAGS.has(name)) result += `</${name}>`; continue; }
+    let out = `<${name}`;
+    const raw = match[2] ?? "";
+    const seen = new Set<string>();
+    attribute.lastIndex = 0;
+    let attr: RegExpExecArray | null;
+    while ((attr = attribute.exec(raw))) {
+      const key = attr[1]!.toLowerCase();
+      const safeNames = [...(DEFAULT_ALLOWED_ATTRS["*"] ?? []), ...(DEFAULT_ALLOWED_ATTRS[name] ?? [])];
+      const requested = [...(attrs["*"] ?? []), ...(attrs[name] ?? [])];
+      if (seen.has(key) || !safeNames.includes(key) || !requested.includes(key)) continue;
+      seen.add(key);
+      const val = attr[2] ?? attr[3] ?? attr[4] ?? "";
+      if (key === "href" || key === "src") {
+        // Decode before checking, then escape on output so references cannot be reinterpreted.
+        const decoded = decodeHtmlEntities(val.replace(/&#([0-9]+|[xX][0-9a-fA-F]+);?/g, "&#$1;"));
+        if (!isSafeUrl(decoded)) continue;
+        out += ` ${key}="${TextProcessor.escapeHtml(decoded)}"`;
+      } else {
+        out += ` ${key}="${val.replace(/"/g, "&quot;")}"`;
+      }
+    }
+    if (name === "a" && seen.has("target") && !seen.has("rel")) out += ' rel="noopener noreferrer"';
+    result += out + (VOID_TAGS.has(name) && /\/\s*$/.test(raw) ? " />" : ">");
   }
-  if (pos < input.length && dropDepth === 0) {
-    result += input.slice(pos);
-  }
+  if (!dropped.length) result += input.slice(pos);
   return result;
 }
 
@@ -242,8 +254,8 @@ function applyNonBreakingSpaces(input: string): string {
 
 // ---- TextMeasurer (canvas-based implementation) ----
 
-import type { TextMetrics, FontSpec } from "../core/types";
-import type { TextMeasurer } from "../core/interfaces";
+import type { TextMetrics, FontSpec } from "../core/types.js";
+import type { TextMeasurer } from "../core/interfaces.js";
 
 export class CanvasTextMeasurer implements TextMeasurer {
   private canvas: HTMLCanvasElement | null = null;

@@ -3,57 +3,50 @@
   "version": "0.0.0-phase1",
   "description": "Mini — unified, ultra-fast, lightweight rendering library for the web.",
   "type": "module",
-  "main": "dist/mini.cjs",
-  "module": "dist/mini.mjs",
-  "types": "dist/mini.d.ts",
+  "main": "dist/cjs/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/mini.d.ts",
-      "import": "./dist/mini.mjs",
-      "require": "./dist/mini.cjs"
+      "import": "./dist/index.js",
+      "require": "./dist/cjs/index.js"
     },
     "./render": {
-      "types": "./dist/render.d.ts",
-      "import": "./dist/render.mjs",
-      "require": "./dist/render.cjs"
+      "import": "./dist/MiniRender/index.js",
+      "require": "./dist/cjs/MiniRender/index.js"
     },
     "./math": {
-      "types": "./dist/math.d.ts",
-      "import": "./dist/math.mjs",
-      "require": "./dist/math.cjs"
+      "import": "./dist/MiniMath/index.js",
+      "require": "./dist/cjs/MiniMath/index.js"
     },
     "./diagram": {
-      "types": "./dist/diagram.d.ts",
-      "import": "./dist/diagram.mjs",
-      "require": "./dist/diagram.cjs"
+      "import": "./dist/MiniDiagram/index.js",
+      "require": "./dist/cjs/MiniDiagram/index.js"
     },
     "./text": {
-      "types": "./dist/text.d.ts",
-      "import": "./dist/text.mjs",
-      "require": "./dist/text.cjs"
+      "import": "./dist/MiniText/index.js",
+      "require": "./dist/cjs/MiniText/index.js"
     },
     "./code": {
-      "types": "./dist/code.d.ts",
-      "import": "./dist/code.mjs",
-      "require": "./dist/code.cjs"
+      "import": "./dist/MiniCode/index.js",
+      "require": "./dist/cjs/MiniCode/index.js"
     },
     "./chart": {
-      "types": "./dist/chart.d.ts",
-      "import": "./dist/chart.mjs",
-      "require": "./dist/chart.cjs"
+      "import": "./dist/MiniChart/index.js",
+      "require": "./dist/cjs/MiniChart/index.js"
     },
     "./table": {
-      "types": "./dist/table.d.ts",
-      "import": "./dist/table.mjs",
-      "require": "./dist/table.cjs"
+      "import": "./dist/MiniTable/index.js",
+      "require": "./dist/cjs/MiniTable/index.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "build:prod": "tsc -p tsconfig.prod.json",
+    "build": "node scripts/build.mjs",
+    "build:prod": "node scripts/build.mjs --prod",
     "build:bundle": "node scripts/bundle.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
@@ -66,5 +59,5 @@
     "vitest": "^2.1.0"
   },
   "license": "MIT",
-  "sideEffects": false
+  "sideEffects": ["./dist/Mini*/index.js", "./dist/cjs/Mini*/index.js"]
 }

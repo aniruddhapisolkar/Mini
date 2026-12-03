@@ -20,6 +20,6 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["MiniRender/**/*", "MiniDiagram/**/*", "MiniMath/**/*", "MiniText/**/*", "MiniCode/**/*", "MiniChart/**/*", "MiniTable/**/*"],
+  "include": ["index.ts", "MiniRender/**/*", "MiniDiagram/**/*", "MiniMath/**/*", "MiniText/**/*", "MiniCode/**/*", "MiniChart/**/*", "MiniTable/**/*", "examples/**/*"],
   "exclude": ["node_modules", "dist", "tests", "benchmarks"]
 }

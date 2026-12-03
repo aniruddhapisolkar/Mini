@@ -2,10 +2,10 @@
 
 import type {
   BackendId, Diagnostic, ModuleKind, RenderHandle, RenderTarget, StyleScope,
-} from "./core/types";
+} from "./core/types.js";
 import type {
   Backend, Cache, Diagnostics, RenderContext, RenderNode, ResourceManager, Scheduler,
-} from "./core/interfaces";
+} from "./core/interfaces.js";
 
 // ---- Diagnostics ----
 export class DefaultDiagnostics implements Diagnostics {
@@ -28,6 +28,7 @@ export class DefaultScheduler implements Scheduler {
   invalidate(nodeId: string): void { this.invalidated.add(nodeId); }
   flush(): void {
     const q = this.queue.splice(0);
+    this.invalidated.clear();
     for (const fn of q) fn();
   }
 }
@@ -44,12 +45,18 @@ export class DefaultCache implements Cache {
 
 // ---- ResourceManager ----
 export class DefaultResourceManager implements ResourceManager {
-  private store = new Map<string, unknown>();
+  private store = new Map<string, { value: unknown; refs: number }>();
   acquire(key: string, factory: () => unknown): unknown {
-    if (!this.store.has(key)) this.store.set(key, factory());
-    return this.store.get(key);
+    const existing = this.store.get(key);
+    if (existing) { existing.refs++; return existing.value; }
+    const value = factory();
+    this.store.set(key, { value, refs: 1 });
+    return value;
   }
-  release(key: string): void { this.store.delete(key); }
+  release(key: string): void {
+    const existing = this.store.get(key);
+    if (existing && --existing.refs === 0) this.store.delete(key);
+  }
   has(key: string): boolean { return this.store.has(key); }
 }
 
@@ -59,16 +66,8 @@ export function resolveBackend(
   moduleSupported: BackendId[],
   available: BackendId[],
 ): BackendId | null {
-  const chain: BackendId[] = [];
-  if (requested) chain.push(requested);
-  chain.push(...moduleSupported);
-  chain.push(...available);
-  chain.push("html");
-  for (const b of chain) {
-    if (moduleSupported.includes(b) && available.includes(b)) return b;
-  }
-  if (available.includes("html")) return "html";
-  return null;
+  if (requested && moduleSupported.includes(requested) && available.includes(requested)) return requested;
+  return moduleSupported.find(b => available.includes(b)) ?? null;
 }
 
 export function createScope(id: string, variables: Record<string, string> = {}, parent?: StyleScope): StyleScope {
@@ -76,13 +75,13 @@ export function createScope(id: string, variables: Record<string, string> = {}, 
   return { id, variables };
 }
 
-export { htmlBackend } from "./backends/html";
-export { svgBackend } from "./backends/svg";
-export { canvasBackend, createCanvasBackend } from "./backends/canvas";
-export { createRenderHandle } from "./core/lifecycle";
-export type { BackendId } from "./core/types";
-export type { Backend } from "./core/interfaces";
-export * from "./core/types";
-export * from "./core/interfaces";
-export * from "./core/registry";
-export { TextProcessor, Typography, sanitizeHtml, CanvasTextMeasurer, createSpan, decodeHtmlEntities } from "./text/index";
+export { htmlBackend } from "./backends/html.js";
+export { svgBackend } from "./backends/svg.js";
+export { canvasBackend, createCanvasBackend } from "./backends/canvas.js";
+export { createRenderHandle } from "./core/lifecycle.js";
+export type { BackendId } from "./core/types.js";
+export type { Backend } from "./core/interfaces.js";
+export * from "./core/types.js";
+export * from "./core/interfaces.js";
+export * from "./core/registry.js";
+export { TextProcessor, Typography, sanitizeHtml, isSafeUrl, CanvasTextMeasurer, createSpan, decodeHtmlEntities } from "./text/index.js";

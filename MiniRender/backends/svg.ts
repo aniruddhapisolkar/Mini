@@ -1,8 +1,8 @@
 // MiniRender — SVG backend (Phase 1, Cortana)
 
-import type { Backend, RenderContext, RenderNode } from "../core/interfaces";
-import type { RenderTarget } from "../core/types";
-import type { BackendId, Capability, FontSpec, TextMetrics } from "../core/types";
+import type { Backend, RenderContext, RenderNode } from "../core/interfaces.js";
+import type { RenderTarget } from "../core/types.js";
+import type { BackendId, Capability, FontSpec, TextMetrics } from "../core/types.js";
 
 export const svgBackend: Backend = {
   id: "svg",
@@ -17,27 +17,19 @@ export const svgBackend: Backend = {
     return { type: "svg", element: svg as any };
   },
   render(node: RenderNode, ctx: RenderContext): void {
-    const g = typeof document !== "undefined"
-      ? document.createElementNS("http://www.w3.org/2000/svg", "g")
-      : ({} as any);
-    if (g.setAttribute) {
-      g.setAttribute("data-render-node", node.id);
-      g.setAttribute("data-kind", node.kind);
-    }
-    if (node.children) {
-      for (const c of node.children) {
-        const child = typeof document !== "undefined"
-          ? document.createElementNS("http://www.w3.org/2000/svg", "g")
-          : ({} as any);
-        if (child.setAttribute) {
-          child.setAttribute("data-render-node", c.id);
-          child.setAttribute("data-kind", c.kind);
-        }
-        if (g.appendChild) g.appendChild(child);
-      }
-    }
-    if (ctx.container.element && (ctx.container.element as any).appendChild) {
-      (ctx.container.element as any).appendChild(g);
+    const container = ctx.container.element as SVGElement;
+    if (!container?.ownerDocument) return;
+    const stack = [{ parent: container, node }];
+    const visited = new Set<RenderNode>();
+    while (stack.length) {
+      const { parent, node: current } = stack.pop()!;
+      if (visited.has(current)) continue;
+      visited.add(current);
+      const el = parent.ownerDocument.createElementNS("http://www.w3.org/2000/svg", "g");
+      el.setAttribute("data-render-node", current.id);
+      el.setAttribute("data-kind", current.kind);
+      parent.appendChild(el);
+      for (let i = (current.children?.length ?? 0) - 1; i >= 0; i--) stack.push({ parent: el, node: current.children![i]! });
     }
   },
   clear(target: RenderTarget): void {

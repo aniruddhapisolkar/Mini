@@ -32,7 +32,12 @@ describe("CommonMark 0.31.2 spec conformance", () => {
       sectionStats[ex.section]!.total++;
       let actual = "";
       try {
-        actual = renderDocument(parseMarkdown(ex.markdown));
+        // CommonMark specifies raw HTML pass-through and does not include GFM
+        // or Mini extensions. Exercise that mode here, independently of the
+        // default (sanitized) rendering path, using string output only.
+        actual = renderDocument(parseMarkdown(ex.markdown, {
+          gfm: false, footnotes: false, callouts: false, extensions: false,
+        }), { sanitize: false });
       } catch (e) {
         actual = `ERROR: ${(e as Error).message}`;
       }
@@ -56,6 +61,6 @@ describe("CommonMark 0.31.2 spec conformance", () => {
       console.log(`  ex ${f.example} [${f.section}]: expected "${f.expected.slice(0, 80)}" got "${f.actual.slice(0, 80)}"`);
     }
     // Harness baseline: track regressions. Update as compliance improves.
-    expect(pass).toBeGreaterThanOrEqual(374);
+    expect(pass).toBeGreaterThanOrEqual(628);
   });
 });

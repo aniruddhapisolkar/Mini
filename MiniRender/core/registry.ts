@@ -1,8 +1,8 @@
 // MiniRender — module registration (Phase 1)
 // Explicit, tree-shakeable. No side-effect imports.
 
-import type { ModuleKind } from "./types";
-import type { ModuleDescriptor } from "./interfaces";
+import type { ModuleKind } from "./types.js";
+import type { ModuleDescriptor } from "./interfaces.js";
 
 const registry = new Map<ModuleKind, ModuleDescriptor>();
 

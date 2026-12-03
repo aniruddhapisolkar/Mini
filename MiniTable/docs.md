@@ -60,6 +60,8 @@ Use `currentPage` to navigate pages. Prev/Next buttons are rendered automaticall
 
 For large datasets, enable `virtualized: true` to only render visible rows.
 
+Fixed-height virtualization is used for ordinary rows; grouping, expandable rows, or editable cells fall back to pagination.
+
 ## Row Selection
 
 Enable `selectable: true` to add checkboxes for row selection. Use `selectedRows` (a Set) to track selected row IDs.

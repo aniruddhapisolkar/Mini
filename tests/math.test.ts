@@ -143,8 +143,8 @@ describe("MiniMath new functionality (gap fill)", () => {
   });
   it("\\nonumber and \\notag are silent no-ops", () => {
     const stripLatex = (s: string) => s.replace(/ data-latex="[^"]*"/, "");
-    expect(stripLatex(renderToHTML("x \\nonumber"))).not.toContain("nonumber");
-    expect(stripLatex(renderToHTML("x \\notag"))).not.toContain("notag");
+    expect(stripLatex(renderToHTML("x \\nonumber", { output: "html" }))).not.toContain("nonumber");
+    expect(stripLatex(renderToHTML("x \\notag", { output: "html" }))).not.toContain("notag");
   });
   it("\\href renders a link only with trust", () => {
     expect(renderToHTML("\\href{https://x.com}{link}")).not.toContain("<a href=");
@@ -180,7 +180,7 @@ describe("MiniMath new functionality (gap fill)", () => {
   });
   it("\\relax is a silent no-op", () => {
     const stripLatex = (s: string) => s.replace(/ data-latex="[^"]*"/, "");
-    expect(stripLatex(renderToHTML("a\\relax b"))).not.toContain("relax");
+    expect(stripLatex(renderToHTML("a\\relax b", { output: "html" }))).not.toContain("relax");
   });
   it("\\textcircled renders an enclosing circle", () => {
     expect(renderToHTML("\\textcircled{r}")).toContain("◯");
@@ -195,5 +195,50 @@ describe("MiniMath new functionality (gap fill)", () => {
     expect(renderToHTML("\\ce{A -> B}")).toContain("→");
     expect(renderToHTML("\\ce{SO4^{2-}}")).toContain("sup");
     expect(renderToHTML("\\ce{H2O}")).toContain("sub");
+  });
+});
+
+describe("MiniMath correctness regressions", () => {
+  it("parses unbraced arguments and attaches adjacent scripts to their base", () => {
+    const result = parseLatex("\\frac 12^3_4");
+    expect(result.error).toBeUndefined();
+    expect(result.expr?.[0]).toMatchObject({
+      type: "supsub",
+      base: { type: "genfrac", numerator: [{ text: "1" }], denominator: [{ text: "2" }] },
+      sup: [{ text: "3" }], sub: [{ text: "4" }],
+    });
+    expect(renderToHTML("\\sqrt x")).toContain('class="sqrt-body"');
+    expect(renderToHTML("\\hat{xy}")).toContain('>y<');
+  });
+  it("takes the rest of the enclosing group as an infix denominator", () => {
+    const result = parseLatex("{a\\over b+c}");
+    expect(result.expr?.[0]).toMatchObject({
+      body: [{ type: "genfrac", denominator: expect.arrayContaining([{ type: "mathord", mode: "math", text: "c" }]) }],
+    });
+  });
+  it("preserves empty matrix cells and requires matching environment ends", () => {
+    const result = parseLatex("\\begin{matrix}a&&c\\\\&b&\\end{matrix}");
+    const rows = result.expr?.[0]?.body as unknown[][];
+    expect(rows.map(row => row.length)).toEqual([3, 3]);
+    expect(parseLatex("\\begin{matrix}a\\end{array}").error).toBeTruthy();
+    expect(parseLatex("\\begin{matrix}a").error).toBeTruthy();
+  });
+  it("renders complete nested delimiters and text in math accents", () => {
+    const result = parseLatex("\\left(\\left[x\\right]+y\\right)");
+    expect(result.error).toBeUndefined();
+    expect(result.expr?.[0]).toMatchObject({ type: "leftright", right: ")" });
+    expect(renderToHTML("\\overset{!}{ab}", { output: "html" })).toContain(">b<");
+    expect(renderToHTML("\\fcolorbox{red}{blue}{x}", { output: "html" })).toContain("background:blue");
+  });
+  it("provides real MathML, source metadata, and standalone visual markup", () => {
+    const out = renderToHTML('x^2', { displayMode: true });
+    expect(out).toContain('data-latex="x^2"');
+    expect(out).toContain("<msup>");
+    expect(out).toContain("<sup ");
+    expect(out).not.toContain(">…<");
+    expect(renderToHTML('x"$y', { output: "html" })).toContain('data-latex="x&quot;$y"');
+    expect(renderToMathML("n\\choose k")).toContain('linethickness="0"');
+    expect(renderToHTML("x", { output: "mathml" })).toMatch(/^<math/);
+    expect(renderToHTML("x", { output: "html" })).not.toContain("<math");
   });
 });

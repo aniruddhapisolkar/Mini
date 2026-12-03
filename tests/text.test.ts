@@ -14,6 +14,9 @@ describe("TextProcessor", () => {
   it("decodes entities", () => {
     expect(TextProcessor.process("&amp; &lt; &#65; &#x41;", { decodeEntities: true })).toBe("& < A A");
   });
+  it("replaces invalid Unicode numeric references", () => {
+    expect(TextProcessor.process("&#0; &#x110000; &#xD800; &#X41;", { decodeEntities: true })).toBe("� � � A");
+  });
   it("escapes html", () => {
     expect(TextProcessor.escapeHtml('<script>alert("x")</script>')).toBe("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
   });
@@ -53,6 +56,12 @@ describe("sanitizeHtml", () => {
   it("keeps safe tags", () => {
     const out = sanitizeHtml("<strong>bold</strong>");
     expect(out).toBe("<strong>bold</strong>");
+  });
+  it("keeps allowed attributes and handles quoted comparison signs", () => {
+    expect(sanitizeHtml('<a href="https://example.com" title="a > b">link</a>')).toBe('<a href="https://example.com" title="a > b">link</a>');
+  });
+  it("honors a restricted tag and attribute policy", () => {
+    expect(sanitizeHtml('<p class="intro">Hello <b>world</b></p>', { allowedTags: ["p"], allowedAttrs: {} })).toBe('<p>Hello world</p>');
   });
 });
 

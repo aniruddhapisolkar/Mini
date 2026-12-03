@@ -25,8 +25,9 @@ All primary reference libraries are MIT licensed. Mini does not bundle them as r
 Audit method: searched the repository for bundled third-party assets (fonts, WASM, images, grammar data) and runtime dependencies.
 
 ### Bundled assets
-- **Result**: none found. The repository contains no font files, WASM binaries, images, or vendored third-party data. MiniMath implements layout with CSS spans (no KaTeX font metrics data bundled); MiniCode ships original regex grammars written for this project.
-- **Consequence**: there is currently no redistribution obligation for third-party assets. Re-audit required if fonts, WASM, or vendored grammars are ever added.
+- **Result**: no bundled font files, WASM binaries, or images were found. MiniMath implements layout with CSS spans (no KaTeX font metrics data bundled); MiniCode ships original regex grammars written for this project.
+- `tests/spec.json` is the CommonMark 0.31.2 specification example corpus. `MiniText/entities.ts` is an auto-generated table of HTML5 named character references. The entity table's generation script and exact upstream revision are not recorded in this repository; provenance needs verification before release.
+- Re-audit if fonts, WASM, or vendored grammars are added. Do not treat the absence of runtime dependencies as proof that all redistributed data has been reviewed.
 
 ### KaTeX Fonts
 - **Status**: Not applicable — no font files are bundled in this repository. If/when KaTeX fonts are bundled, the KaTeX MIT license applies to the fonts as shipped in the KaTeX repository (KaTeX is MIT-licensed; fonts derive from Computer Modern, which is in the public domain). Update this file before adding them.

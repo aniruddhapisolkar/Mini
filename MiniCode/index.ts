@@ -17,9 +17,7 @@ function paintCode(wrapper: HTMLElement, m: CodeModel, opts: Record<string, unkn
   const lineNumbers = opts.lineNumbers !== false;
   const highlightLines = (opts.highlightLines as number[]) || [];
   const diff = (opts.diff as Array<{ line: number; type: "add" | "del" }>) || [];
-  const foldRanges = (opts.foldRanges as Array<{ start: number; end: number }>) || [];
-
-  const lines = m.source.split("\n");
+  const lines = m.lines;
   const lineTokens: CodeToken[][] = lines.map(() => []);
   for (const t of m.tokens) {
     if (t.text === "\n") continue;
@@ -101,15 +99,15 @@ export const codeModule: ModuleDescriptor = {
   id: "code",
   name: "MiniCode",
   version: "0.1.0-phase2",
-  capabilities: ["render:html", "render:svg", "measure:intrinsic", "compose:embed", "perf:stream", "perf:incremental", "a11y:aria"],
-  supportedBackends: ["html", "svg"],
+  capabilities: ["render:html", "measure:intrinsic", "compose:embed"],
+  supportedBackends: ["html"],
   parse(input: unknown, options?: unknown): CodeModel {
-    const opts = (options ?? {}) as { language?: string };
-    const lang = opts.language ?? "text";
+    const opts = (options ?? {}) as Record<string, unknown>;
+    const lang = typeof opts.language === "string" ? opts.language : "text";
     const source = String(input ?? "");
     const tokens = tokenize(source, lang);
     const lines = source.split("\n");
-    return { kind: "code", version: 1, source, language: lang, tokens, lines };
+    return { kind: "code", version: 1, metadata: { ...opts }, source, language: lang, tokens, lines };
   },
   render(model: SemanticModel, ctx: RenderContext): RenderResult {
     const m = model as unknown as CodeModel;
@@ -133,8 +131,9 @@ export const codeModule: ModuleDescriptor = {
   },
   measure(model, _ctx, _constraints?): MeasureResult {
     const m = model as unknown as CodeModel;
-    const lines = m.source.split("\n").length;
-    const maxLineLen = Math.max(0, ...m.source.split("\n").map(l => l.length));
+    const lines = m.lines.length;
+    let maxLineLen = 0;
+    for (const line of m.lines) maxLineLen = Math.max(maxLineLen, line.length);
     const w = maxLineLen * 8 + 60;
     const h = lines * 20 + 24;
     return { intrinsic: { width: w, height: h }, min: { width: 100, height: 20 }, bbox: { x: 0, y: 0, width: w, height: h } };

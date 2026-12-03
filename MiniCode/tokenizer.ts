@@ -39,7 +39,7 @@ const JS_KEYWORDS = ["const","let","var","function","return","if","else","for","
 const JS_OPERATORS = /[+\-*/%=<>!&|^~?:]+/;
 
 type GrammarFactory = () => LanguageGrammar;
-const grammars: Record<string, LanguageGrammar | GrammarFactory> = {};
+const grammars: Record<string, LanguageGrammar | GrammarFactory> = Object.create(null);
 
 function reg(g: LanguageGrammar | GrammarFactory) {
   // Accept either a grammar or a factory; store factory for lazy construction.
@@ -388,10 +388,12 @@ const grammarInstanceCache = new Map<string, LanguageGrammar>();
 
 export function getGrammar(language: string): LanguageGrammar {
   const key = language.toLowerCase();
-  if (grammarInstanceCache.has(key)) return grammarInstanceCache.get(key)!;
-  const entry = grammars[key] ?? grammars["text"]!;
+  const registeredKey = grammars[key] ? key : "text";
+  if (grammarInstanceCache.has(registeredKey)) return grammarInstanceCache.get(registeredKey)!;
+  const entry = grammars[registeredKey]!;
   const instance = typeof entry === "function" ? (entry as GrammarFactory)() : entry;
-  grammarInstanceCache.set(key, instance);
+  grammarInstanceCache.set(instance.id, instance);
+  for (const alias of instance.aliases ?? []) grammarInstanceCache.set(alias, instance);
   return instance;
 }
 
@@ -405,7 +407,11 @@ const combinedRegexCache = new Map<string, RegExp | null>();
 function getCombinedRegex(grammar: LanguageGrammar): RegExp | null {
   if (combinedRegexCache.has(grammar.id)) return combinedRegexCache.get(grammar.id)!;
   const parts = grammar.rules.map((r, idx) => `(?<g${idx}>${r.pattern.source})`);
-  const combined = parts.length ? new RegExp(parts.join("|"), "g") : null;
+  // Existing case-insensitive rules occur in languages whose other patterns
+  // are likewise case-insensitive (SQL/YAML). Preserve their flags and
+  // multiline anchors when combining rules.
+  const flags = new Set(["g", "m", ...grammar.rules.flatMap(r => [...r.pattern.flags])]);
+  const combined = parts.length ? new RegExp(parts.join("|"), [...flags].join("")) : null;
   combinedRegexCache.set(grammar.id, combined);
   return combined;
 }
@@ -413,48 +419,46 @@ function getCombinedRegex(grammar: LanguageGrammar): RegExp | null {
 export function tokenize(source: string, language: string): CodeToken[] {
   const grammar = getGrammar(language);
   const tokens: CodeToken[] = [];
-  const lines = source.split("\n");
   const combined = getCombinedRegex(grammar);
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-    const line = lines[lineIdx] ?? "";
-    let col = 0;
-    // scan the line
-    let i = 0;
-    const n = line.length;
-    if (!combined) {
-      if (line.length > 0) tokens.push({ text: line, scope: "plain", line: lineIdx, column: 0 });
-      // newline
-      if (lineIdx < lines.length - 1) tokens.push({ text: "\n", scope: "plain", line: lineIdx, column: line.length });
-      continue;
+  let line = 0, column = 0;
+  // Match across the source so multi-line grammar rules actually work, then
+  // split tokens at newline boundaries for the renderer and source positions.
+  const emit = (text: string, scope: TokenScope) => {
+    let start = 0;
+    for (let end = text.indexOf("\n"); end !== -1; end = text.indexOf("\n", start)) {
+      if (end > start) tokens.push({ text: text.slice(start, end), scope, line, column });
+      column += end - start;
+      tokens.push({ text: "\n", scope: "plain", line, column });
+      line++;
+      column = 0;
+      start = end + 1;
     }
-    // Reset lastIndex
-    if (combined) combined.lastIndex = 0;
-    let last = 0;
-    let m: RegExpExecArray | null;
-    while ((m = combined.exec(line)) !== null) {
-      if (m.index > last) {
-        tokens.push({ text: line.slice(last, m.index), scope: "plain", line: lineIdx, column: last });
-      }
-      // determine which group matched
-      let scope: TokenScope = "plain";
-      for (let idx = 0; idx < grammar.rules.length; idx++) {
-        const rule = grammar.rules[idx];
-        if (rule && m.groups && m.groups[`g${idx}`] !== undefined) {
-          scope = rule.scope;
-          break;
-        }
-      }
-      const matched = m[0];
-      tokens.push({ text: matched, scope, line: lineIdx, column: m.index });
-      last = m.index + matched.length;
-      if (matched.length === 0) { combined.lastIndex++; last = combined.lastIndex; }
+    if (start < text.length) {
+      tokens.push({ text: text.slice(start), scope, line, column });
+      column += text.length - start;
     }
-    if (last < n) {
-      tokens.push({ text: line.slice(last), scope: "plain", line: lineIdx, column: last });
-    }
-    if (lineIdx < lines.length - 1) {
-      tokens.push({ text: "\n", scope: "plain", line: lineIdx, column: n });
-    }
+  };
+  if (!combined) {
+    emit(source, "plain");
+    return tokens;
   }
+  combined.lastIndex = 0;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = combined.exec(source)) !== null) {
+    emit(source.slice(last, m.index), "plain");
+    last = m.index;
+    if (m[0].length === 0) { combined.lastIndex++; continue; }
+    let scope: TokenScope = "plain";
+    for (let idx = 0; idx < grammar.rules.length; idx++) {
+      if (m.groups?.[`g${idx}`] !== undefined) {
+        scope = grammar.rules[idx]!.scope;
+        break;
+      }
+    }
+    emit(m[0], scope);
+    last += m[0].length;
+  }
+  emit(source.slice(last), "plain");
   return tokens;
 }
