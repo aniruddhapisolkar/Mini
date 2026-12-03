@@ -59,3 +59,21 @@ describe("CommonMark spec sanity", () => {
     });
   }
 });
+
+describe("default rendering stays sanitized", () => {
+  it("strips script tags and inline handlers from raw HTML", () => {
+    const html = renderDocument(parseMarkdown("<script>alert(1)</script>\n\n<a href=\"x\" onclick=\"evil()\">y</a>"));
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("onclick");
+    expect(html).toContain("y");
+  });
+
+  it("keeps GFM and Mini extensions on by default", () => {
+    const html = renderDocument(parseMarkdown("~~del~~ ==mark== ^sup^ ~sub~\n\n| a | b |\n| --- | --- |\n| 1 | 2 |"));
+    expect(html).toContain("<del>del</del>");
+    expect(html).toContain("<mark>mark</mark>");
+    expect(html).toContain("<sup>sup</sup>");
+    expect(html).toContain("<sub>sub</sub>");
+    expect(html).toContain("<table");
+  });
+});

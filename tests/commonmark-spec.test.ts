@@ -60,7 +60,7 @@ describe("CommonMark 0.31.2 spec conformance", () => {
     for (const f of failures) {
       console.log(`  ex ${f.example} [${f.section}]: expected "${f.expected.slice(0, 80)}" got "${f.actual.slice(0, 80)}"`);
     }
-    // Harness baseline: track regressions. Update as compliance improves.
-    expect(pass).toBeGreaterThanOrEqual(628);
+    // Full CommonMark 0.31.2 conformance: any regression fails.
+    expect(pass).toBe(652);
   });
 });

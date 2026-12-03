@@ -121,7 +121,7 @@ function encodeHref(url: string): string {
   let out = "";
   for (const ch of url) {
     const cp = ch.codePointAt(0)!;
-    if (cp >= 0x21 && cp < 0x7f && !/["<>`{}|^\\]/.test(ch)) { out += ch; continue; }
+    if (cp >= 0x21 && cp < 0x7f && !/["<>`{}|^\\[\]]/.test(ch)) { out += ch; continue; }
     out += encodeURIComponent(cp >= 0xd800 && cp <= 0xdfff ? "\ufffd" : ch);
   }
   return out;
