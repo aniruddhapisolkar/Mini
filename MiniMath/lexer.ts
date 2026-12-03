@@ -8,6 +8,8 @@ export type TokenType =
 export interface Token {
   type: TokenType;
   value: string;
+  /** Original source text when it differs from value (e.g. "~" becomes a space). */
+  raw?: string;
   loc: { line: number; column: number };
 }
 
@@ -41,8 +43,8 @@ export class Lexer {
         }
         // command name
         let j = this.i + 1;
-        if (/[a-zA-Z]/.test(this.src[j] ?? "")) {
-          while (j < this.src.length && /[a-zA-Z]/.test(this.src[j]!)) j++;
+        if (/[a-zA-Z@]/.test(this.src[j] ?? "")) {
+          while (j < this.src.length && /[a-zA-Z@]/.test(this.src[j]!)) j++;
           const name = this.src.slice(this.i + 1, j);
           toks.push({ type: "command", value: name, loc: { line: this.line, column: this.col } });
           const len = j - this.i;
@@ -60,7 +62,7 @@ export class Lexer {
       if (c === "^") { toks.push({ type: "sup", value: "^", loc: { line: this.line, column: this.col } }); this.i++; this.col++; continue; }
       if (c === "_") { toks.push({ type: "sub", value: "_", loc: { line: this.line, column: this.col } }); this.i++; this.col++; continue; }
       if (c === "&") { toks.push({ type: "align", value: "&", loc: { line: this.line, column: this.col } }); this.i++; this.col++; continue; }
-      if (c === "~") { toks.push({ type: "space", value: "\u00A0", loc: { line: this.line, column: this.col } }); this.i++; this.col++; continue; }
+      if (c === "~") { toks.push({ type: "space", value: "\u00A0", raw: "~", loc: { line: this.line, column: this.col } }); this.i++; this.col++; continue; }
       // default text char
       toks.push({ type: "text", value: c, loc: { line: this.line, column: this.col } });
       this.i++; this.col++;

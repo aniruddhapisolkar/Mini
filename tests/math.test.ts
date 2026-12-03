@@ -242,3 +242,51 @@ describe("MiniMath correctness regressions", () => {
     expect(renderToHTML("x", { output: "html" })).not.toContain("<math");
   });
 });
+
+describe("MiniMath KaTeX parity batch", () => {
+  const text = (s: string) => renderToHTML(s, { output: "html" }).replace(/<[^>]*>/g, "");
+
+  it("renders commutative diagrams with labelled arrows", () => {
+    const html = renderToHTML("\\begin{CD} A @>{f}>> B \\\\ @V{g}V @| \\\\ C @>>{h}> D \\end{CD}", { output: "html" });
+    expect(html).toContain("cd-arrow");
+    expect(html).toContain("⟶");
+    expect(html).toContain("↓");
+    expect(html).toContain("║");
+    expect(text("\\begin{CD} A @>{f}>> B \\end{CD}")).toContain("f");
+  });
+
+  it("resolves label/ref/eqref to equation numbers", () => {
+    expect(text("\\label{a} x \\eqref{a} \\ref{a}")).toBe("x(1)1");
+    expect(text("\\ref{missing}")).toBe("??");
+    expect(text("\\label{a}\\label{b}\\ref{b}")).toBe("2");
+    expect(text("\\ref{a}").length).toBeGreaterThan(0);
+    expect(renderToHTML("\\ref{a}", { output: "html", labels: { a: "7" } })).toContain("7");
+  });
+
+  it("places sideset scripts on both sides of the base", () => {
+    const html = renderToHTML("\\sideset{_a^b}{_c^d}\\sum", { output: "html" });
+    expect(html).toContain("msideset");
+    expect(text("\\sideset{_a^b}{_c^d}\\sum")).toContain("a");
+  });
+
+  it("expands \\@ifstar, \\@ifnextchar and \\expandafter", () => {
+    expect(text("\\@ifstar{a}{b}*")).toBe("a");
+    expect(text("\\@ifstar{a}{b}")).toBe("b");
+    expect(text("\\@ifnextchar{x}{yes}{no}x")).toBe("yes");
+    expect(text("\\@ifnextchar{x}{yes}{no}y")).toBe("noy");
+    expect(text("\\def\\foo#1{[#1]}\\def\\b{y}\\expandafter\\foo\\b")).toBe("[y]");
+  });
+
+  it("supports mhchem bonds and explicit bond groups", () => {
+    expect(text("\\ce{A~>B}")).toContain("⇝");
+    expect(text("\\ce{A<~B}")).toContain("⇜");
+    expect(text("\\ce{A{#}B}")).toContain("≡");
+    expect(text("\\ce{A{-}B}")).toContain("-");
+  });
+
+  it("reads the subarray column spec instead of printing it", () => {
+    const html = renderToHTML("\\begin{subarray}{c} a \\\\ b \\end{subarray}", { output: "html" });
+    expect(text("\\begin{subarray}{c} a \\\\ b \\end{subarray}")).toBe("ab");
+    expect(html).toContain("font-size:0.7em");
+  });
+});

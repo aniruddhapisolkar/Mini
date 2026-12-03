@@ -234,7 +234,7 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       const left = node.leftDelim ? `<span class="mopen">${escapeHtml(node.leftDelim)}</span>` : "";
       const right = node.rightDelim ? `<span class="mclose">${escapeHtml(node.rightDelim)}</span>` : "";
       const cls = node.type === "cases" ? "mcases" : node.type === "matrix" ? "mmatrix" : "marray";
-      const tableStyle = node.envName === "smallmatrix" ? "font-size:0.85em;" : node.arraystretch && node.arraystretch !== 1 ? `line-height:${(1.2 * node.arraystretch).toFixed(3)};` : "";
+      const tableStyle = node.envName === "subarray" ? "font-size:0.7em;" : node.envName === "smallmatrix" ? "font-size:0.85em;" : node.arraystretch && node.arraystretch !== 1 ? `line-height:${(1.2 * node.arraystretch).toFixed(3)};` : "";
       return `<span class="${cls}" style="display:inline-flex;align-items:center;vertical-align:middle">${left}<span class="tbody" style="display:inline-table;${tableStyle}">${rows}</span>${right}</span>`;
     }
     case "leftright": {
@@ -288,6 +288,36 @@ function renderNode(node: any, opts: BuildOptions, display: boolean): string {
       // body may be in node.children? handle
       if (node.children) return (node.children as any[]).map((n: any) => renderNode(n, opts, display)).join("");
       return body;
+    }
+    case "label":
+      return "";
+    case "ref":
+      return `<span class="mref">${escapeHtml(node.eqref ? "(??)" : "??")}</span>`;
+    case "sideset": {
+      const render = (arr: unknown): string => (Array.isArray(arr) ? (arr as Expression).map(n => renderNode(n, opts, display)).join("") : "");
+      const side = (pair: any): string => {
+        if (!pair || (!pair.sub && !pair.sup)) return "";
+        return `<span class="msideset-scripts" style="display:inline-flex;flex-direction:column;justify-content:center;font-size:0.7em;line-height:1.1;vertical-align:middle">`
+          + `<span style="min-height:1em">${render(pair.sup)}</span><span style="min-height:1em">${render(pair.sub)}</span></span>`;
+      };
+      const base = renderNode(node.base as any, opts, display);
+      return `<span class="msideset" style="display:inline-flex;align-items:center">${side(node.left)}<span>${base}</span>${side(node.right)}</span>`;
+    }
+    case "cd": {
+      const rows = (node.body as any[][]).map(row =>
+        `<span class="cd-row" style="display:table-row">${row.map(cell =>
+          `<span class="cd-cell" style="display:table-cell;padding:0 0.35em;vertical-align:middle;text-align:center">${renderNode(cell, opts, display)}</span>`).join("")}</span>`).join("");
+      return `<span class="mcd" style="display:inline-table">${rows}</span>`;
+    }
+    case "cdArrow": {
+      const glyphs: Record<string, string> = { right: "⟶", left: "⟵", down: "↓", up: "↑", eq: "═", veq: "║", empty: "" };
+      const glyph = glyphs[String(node.kind)] ?? "";
+      const render = (arr: unknown): string => (Array.isArray(arr) ? (arr as Expression).map(n => renderNode(n, opts, display)).join("") : "");
+      const vertical = node.kind === "down" || node.kind === "up" || node.kind === "veq";
+      if (vertical) {
+        return `<span class="cd-arrow" style="display:inline-flex;align-items:center">${render(node.labelLeft)}<span>${glyph}</span>${render(node.labelRight)}</span>`;
+      }
+      return `<span class="cd-arrow" style="display:inline-flex;flex-direction:column;align-items:center">${render(node.labelAbove)}<span>${glyph}</span>${render(node.labelBelow)}</span>`;
     }
     case "macro": {
       const body = Array.isArray(node.body) ? (node.body as Expression).map(n => renderNode(n, opts, display)).join("") : "";

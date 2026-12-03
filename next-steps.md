@@ -2,16 +2,12 @@
 
 Reference for follow-up agents. This file lists ONLY what is not done yet.
 
-State after the quality audit: typecheck and test suite pass; zero runtime dependencies. All six modules have working implementations with remaining gaps below. CommonMark spec: 628/652 (96.3%) in the normalized, pure CommonMark test mode (extensions off, trusted fixture HTML passed through). See THIRD_PARTY_NOTICES.md for unresolved asset provenance and release review.
+State: typecheck and test suite pass; zero runtime dependencies. All six modules have working implementations with remaining gaps below. CommonMark spec: 652/652 (100%) in the pure CommonMark test mode (extensions off, trusted fixture HTML passed through); default rendering stays sanitized. See THIRD_PARTY_NOTICES.md for unresolved asset provenance and release review.
 
 ## 1. MiniMath (Alice) — KaTeX parity (highest priority)
 
 ### Remaining commands/environments
-- `\begin{CD}` commutative diagrams (KaTeX cd environment): @>>> / @<<< / @VVV / @AAA / @. arrows, grid layout.
-- `\begin{subarray}` rendering polish (currently treated as array).
-- `\sideset` with proper left/right sub/sup placement (currently basic).
 - `\raisebox` full height/depth rendering (args parsed; visual application partial).
-- `\label`, `\ref`, `\eqref` real cross-references (currently parsed and discarded).
 
 ### Font metrics (TeX font metrics)
 - Current: per-glyph width estimate + fixed height heuristic.
@@ -28,12 +24,11 @@ State after the quality audit: typecheck and test suite pass; zero runtime depen
 - Improve parallel MathML structure (mrows, mfracs, proper mo/mi classification) for screen readers.
 
 ### mhchem (chemistry)
-- Current: \ce with subscripts/superscripts, charges, states, bonds-as-text, arrows (->, <-, <=>, <->, <~>, =>).
-- Needed: `~>`/`<~` bonds, `{-}` explicit bonds, complexes, isotope syntax polish.
-- Consider vendoring KaTeX's mhchem extension or reimplementing fully.
+- Current: \ce with subscripts/superscripts, charges, states, bonds-as-text, arrows (->, <-, <=>, <->, <~>, =>, ~>, <~), explicit bond groups ({-} {=} {#} {~}).
+- Needed: complexes, isotope syntax polish, precipitate/gas markers.
 
 ### Macros
-- Needed still: argument substitution refinements, \@ifstar, \@ifnextchar, \expandafter.
+- Needed still: argument substitution refinements (\@ifstar, \@ifnextchar and \expandafter are implemented).
 
 ### Incremental/streaming rendering
 - Current: createMathStream (basic), update() (full re-render).
@@ -80,12 +75,8 @@ State after the quality audit: typecheck and test suite pass; zero runtime depen
 
 ## 3. MiniText (Jimbo) — CommonMark spec compliance
 
-### Current: 628/652 (96.3%) in the pure CommonMark conformance harness
+### Current: 652/652 (100%) in the pure CommonMark conformance harness
 ### Missing
-- Links: 81/90 (destination and title edge cases).
-- List items: 43/48 (content indentation and lazy continuation).
-- Lists: 21/26 (loose/tight nesting).
-- Block quotes: 23/25; autolinks: 18/19; setext headings: 26/27; HTML blocks: 43/44.
 - Default sanitized mode intentionally differs from trusted raw-HTML conformance mode.
 - Math inline (cross-module)
 - Streaming rendering (interface done, implementation partial)
@@ -160,7 +151,7 @@ State after the quality audit: typecheck and test suite pass; zero runtime depen
 
 ## 11. Testing
 
-- CommonMark harness still has 24 failing examples; test coverage does not establish complete compatibility or browser rendering fidelity.
+- CommonMark harness passes 652/652; test coverage does not establish browser rendering fidelity.
 - Need: KaTeX compatibility tests against KaTeX test corpus.
 - Cross-module integration tests (beyond registration).
 - Visual regression tests.

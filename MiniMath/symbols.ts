@@ -73,6 +73,7 @@ export const arrows: Record<string, string> = {
   nearrow: "↗", searrow: "↘", swarrow: "↙", nwarrow: "↖",
   hookrightarrow: "↪", hookleftarrow: "↩", rightleftharpoons: "⇌",
   rightleftarrows: "⇄", leftrightsquiggarrow: "⇝", dblrightleftarrows: "⤄",
+  rightsquigarrow: "⇝", leftsquigarrow: "⇜",
 };
 
 // Misc symbols

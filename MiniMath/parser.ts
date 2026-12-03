@@ -698,20 +698,6 @@ export class Parser {
       return this.parseSupSub({ type: "smash", mode: this.mode, part, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
     }
 
-    // raisebox
-    if (name === "raisebox") {
-      const amt = this.parseDimension();
-      for (let i = 0; i < 2; i++) {
-        if (this.peek().type === "text" && this.peek().value === "[") {
-          this.next();
-          this.parseExpression(new Set(["]"]));
-          if (this.peek().type === "text" && this.peek().value === "]") this.next();
-        }
-      }
-      const body = this.parseGroupOrAtom();
-      return this.parseSupSub({ type: "raisebox", mode: this.mode, amount: amt, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
-    }
-
     // lap
     if (name === "llap" || name === "rlap" || name === "clap") {
       const body = this.parseGroupOrAtom();
@@ -730,65 +716,73 @@ export class Parser {
       return this.parseSupSub({ type: "tag", mode: this.mode, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
     }
 
-    // \label, \ref etc. (no-op render)
+    // \label{id} / \ref{id} / \eqref{id}: resolved to equation numbers by the renderer
     if (name === "label" || name === "ref" || name === "eqref") {
-      this.parseGroupOrAtom();
-      return null;
+      const arg = this.parseGroupOrAtom();
+      const id = exprToSource(arg).trim();
+      return name === "label"
+        ? { type: "label", mode: this.mode, id } as N.ParseNode
+        : { type: "ref", mode: this.mode, id, eqref: name === "eqref" } as N.ParseNode;
     }
 
-    // \limits, \nolimits, \displaylimits (no-op flags) — apply to previous? skip
+    // \limits, \nolimits, \displaylimits: placement flags, no output
     if (name === "limits" || name === "nolimits" || name === "displaylimits") {
       return null;
     }
 
-    // \nonumber, \notag (no-op in math expressions)
+    // \nonumber, \notag: suppress numbering, no output
     if (name === "nonumber" || name === "notag") {
       return null;
     }
 
-    // \left/\right already handled; \big etc delims
-    if (name === "big" || name === "Big" || name === "bigg" || name === "Bigg" ||
-        name === "bigl" || name === "Bigl" || name === "biggl" || name === "Biggl" ||
-        name === "bigr" || name === "Bigr" || name === "biggr" || name === "Biggr" ||
-        name === "bigm" || name === "Bigm" || name === "biggm" || name === "Biggm") {
-      const d = this.parseDelimiter();
-      const scale = name.toLowerCase().startsWith("bigg") ? 2.0 : name.toLowerCase().startsWith("big") ? 1.5 : 1.2;
-      // render as sized delimiter
-      return this.parseSupSub({ type: "delim", mode: this.mode, text: d, size: scale } as N.ParseNode);
+    // \@ifstar{yes}{no}: pick a branch depending on a following *
+    if (name === "@ifstar") {
+      const yes = this.parseGroupOrAtom();
+      const no = this.parseGroupOrAtom();
+      const star = this.peek().type === "text" && this.peek().value === "*";
+      if (star) this.next();
+      return this.parseSupSub({ type: "group", mode: this.mode, body: star ? yes : no } as N.ParseNode);
     }
 
-    if (name === "stackrel") {
-      const top = this.parseGroupOrAtom();
-      const base = this.parseGroupOrAtom();
-      const t = Array.isArray(top) ? top : [top];
-      const b = Array.isArray(base) ? base : [base];
-      return this.parseSupSub({ type: "genfrac", mode: this.mode, numerator: t, denominator: b, hasBarLine: false, leftDelim: null, rightDelim: null } as N.ParseNode);
+    // \@ifnextchar{char}{yes}{no}
+    if (name === "@ifnextchar") {
+      const target = exprToSource(this.parseGroupOrAtom()).trim();
+      const yes = this.parseGroupOrAtom();
+      const no = this.parseGroupOrAtom();
+      let k = 0;
+      while (this.peek(k).type === "space") k++;
+      const matches = this.peek(k).value === target;
+      if (matches) for (let j = 0; j <= k; j++) this.next();
+      return this.parseSupSub({ type: "group", mode: this.mode, body: matches ? yes : no } as N.ParseNode);
     }
-    if (name === "xrightarrow" || name === "xleftarrow") {
-      let below: N.Expression | undefined;
-      if (this.peek().type === "text" && this.peek().value === "[") {
-        this.next();
-        below = this.parseExpression(new Set(["]"]));
-        if (this.peek().type === "text" && this.peek().value === "]") this.next();
+
+    // \expandafter\A\B: expand \B first; a macro \A then reads that expansion
+    if (name === "expandafter") {
+      const aTok = this.peek(0);
+      const bTok = this.peek(1);
+      if (bTok.type !== "command") return this.parseUnary();
+      const first = this.tokens[this.i]!;
+      this.tokens.splice(this.i, 1); // hide \A while \B expands
+      const expanded = [this.parseUnary()].filter((n): n is N.ParseNode => n !== null);
+      if (aTok.type === "command" && this.macros[aTok.value]) {
+        this.next(); // consume \A
+        const macro = this.macros[aTok.value]!;
+        const args: N.Expression[] = [expanded];
+        while (args.length < macro.params) args.push(this.parseGroupOrAtom());
+        return this.parseSupSub({ type: "group", mode: this.mode, body: this.expandMacro(macro.body, args) } as N.ParseNode);
       }
-      const above = this.parseGroupOrAtom();
-      const a = Array.isArray(above) ? above : [above];
-      const arrow = name === "xrightarrow" ? "→" : "←";
-      const baseNode: N.ParseNode = { type: "mathord", mode: this.mode, text: arrow };
-      return this.parseSupSub({ type: "supsub", mode: this.mode, base: baseNode, sup: a, sub: below ? (Array.isArray(below) ? below : [below]) : undefined } as N.ParseNode);
+      this.tokens.splice(this.i, 0, first); // put \A back in front of what follows
+      const a = this.parseUnary();
+      return this.parseSupSub({ type: "group", mode: this.mode, body: [...(a ? [a] : []), ...expanded] } as N.ParseNode);
     }
-    if (name === "mathclap" || name === "mathllap" || name === "mathrlap") {
-      const body = this.parseGroupOrAtom();
-      return this.parseSupSub({ type: "group", mode: this.mode, body });
-    }
-    if (name === "substack") {
-      const body = this.parseGroupOrAtom();
-      return this.parseSupSub({ type: "environment", mode: this.mode, envName: "substack", body: [Array.isArray(body) ? body : [body]] } as N.ParseNode);
-    }
+
     if (name === "sideset") {
-      // \sideset{_a^b}{_c^d}\sum — skip leading groups
-      while (this.peek().type === "group_open") { this.next(); this.parseExpression(); this.expect("group_close"); }
-      return this.parseUnary();
+      // \sideset{_a^b}{_c^d}base — scripts on both sides of the base
+      const left = this.parseScriptPair();
+      const right = this.parseScriptPair();
+      const base = this.parseUnary();
+      if (!base) return null;
+      return { type: "sideset", mode: this.mode, left, right, base } as N.ParseNode;
     }
     if (name === "overset" || name === "underset") {
       const top = this.parseGroupOrAtom();
@@ -972,19 +966,28 @@ export class Parser {
     if (name === "ce" || name === "cee" || name === "pu") {
       let raw = "";
       if (this.peek().type === "group_open") {
+        const start = this.i;
         this.next();
-        const inner = this.parseExpression();
+        this.parseExpression();
         this.expect("group_close");
-        raw = exprToSource(inner);
+        raw = this.tokens.slice(start + 1, this.i - 1).map(t =>
+          t.raw ?? (t.type === "group_open" ? "{" : t.type === "group_close" ? "}" : t.type === "sup" ? "^" : t.type === "sub" ? "_" : t.type === "align" ? "&" : t.value)).join("");
       }
       const transformed = raw
-        .replace(/<=>/g, "\\rightleftarrows ")
         .replace(/<=>>/g, "\\dblrightleftarrows ")
+        .replace(/<=>/g, "\\rightleftarrows ")
         .replace(/<->/g, "\\leftrightarrow ")
         .replace(/<~>/g, "\\leftrightsquiggarrow ")
+        .replace(/~>/g, "\\rightsquigarrow ")
+        .replace(/<~/g, "\\leftsquigarrow ")
         .replace(/->/g, "\\rightarrow ")
         .replace(/<-/g, "\\leftarrow ")
         .replace(/=>/g, "\\Rightarrow ")
+        // explicit bonds written as {-} {=} {#} {~}
+        .replace(/\{-\}/g, "-")
+        .replace(/\{=\}/g, "=")
+        .replace(/\{#\}/g, "\\equiv ")
+        .replace(/\{~\}/g, "\\sim ")
         .replace(/([A-Za-z)\]])(\d+)/g, "$1_{$2}");
       const p = new Parser(transformed || raw, this.mode, { ...this.options, macros: undefined });
       const nodes = p.parse();
@@ -1047,17 +1050,99 @@ export class Parser {
       const rows = this.parseArrayRows(envName);
       return { type: "cases", mode: this.mode, envName, body: rows, ...(envName === "rcases" ? { rightDelim: "}" } : { leftDelim: "{" }), arraystretch: this.options.arraystretch } as N.ParseNode;
     }
+    if (envName === "subarray") {
+      // \begin{subarray}{c} ... \end{subarray}: optional column alignment
+      let colAlign: string[] | undefined;
+      if (this.peek().type === "group_open") {
+        this.next();
+        const spec = this.parseExpression();
+        this.expect("group_close");
+        colAlign = exprToSource(spec).trim().split("");
+      }
+      const rows = this.parseArrayRows(envName);
+      return { type: "aligned", mode: this.mode, envName, body: rows, colAlign } as N.ParseNode;
+    }
     if (envName === "aligned" || envName === "gathered" || envName === "align" || envName === "align*" || envName === "eqnarray" || envName === "split" || envName === "flalign" || envName === "flalign*" || envName === "multline" || envName === "subarray" || envName === "multline*" || envName === "equation" || envName === "equation*" || envName === "gather" || envName === "gather*") {
       const rows = this.parseArrayRows(envName);
       return { type: "aligned", mode: this.mode, envName, body: rows, arraystretch: this.options.arraystretch } as N.ParseNode;
     }
     if (envName === "CD" || envName === "cd") {
-      const rows = this.parseArrayRows(envName);
-      return { type: "environment", mode: this.mode, envName, body: rows } as N.ParseNode;
+      return { type: "cd", mode: this.mode, envName, body: this.parseCdRows(envName) } as N.ParseNode;
     }
     // generic environment: parse until \end
     const body: N.Expression = this.parseExpressionUntilEnd(envName);
     return { type: "environment", mode: this.mode, envName, body: [body] } as N.ParseNode;
+  }
+
+  /** Parse {_a^b} into its scripts. */
+  private parseScriptPair(): { sub?: N.Expression; sup?: N.Expression } {
+    const out: { sub?: N.Expression; sup?: N.Expression } = {};
+    while (this.peek().type === "space") this.next();
+    if (this.peek().type !== "group_open") return out;
+    this.next();
+    while (this.peek().type === "sub" || this.peek().type === "sup") {
+      const kind = this.next().type;
+      const arg = this.parseGroupOrAtom();
+      if (kind === "sub") out.sub = arg; else out.sup = arg;
+    }
+    this.expect("group_close");
+    return out;
+  }
+
+  private cdArrowNode(dir: string, labels: N.Expression[]): N.ParseNode {
+    const kind = dir.includes(">") ? "right" : dir.includes("<") ? "left"
+      : dir.includes("V") ? "down" : dir.includes("A") ? "up"
+      : dir.includes("=") ? "eq" : dir.includes("|") ? "veq" : "empty";
+    const vertical = kind === "down" || kind === "up" || kind === "veq";
+    return {
+      type: "cdArrow",
+      mode: this.mode,
+      kind,
+      labelAbove: vertical ? undefined : labels[0] ?? [],
+      labelBelow: vertical ? undefined : labels[1] ?? [],
+      labelLeft: vertical ? labels[0] ?? [] : undefined,
+      labelRight: vertical ? labels[1] ?? [] : undefined,
+    } as N.ParseNode;
+  }
+
+  /**
+   * amscd-style CD rows: `@`-arrows separate the cells, `\\` ends a row.
+   * Arrow syntax: @>>> @<<< @VVV @AAA @= @| @. with up to two {label} groups.
+   */
+  private parseCdRows(envName: string): N.ParseNode[][] {
+    const rows: N.ParseNode[][] = [];
+    let row: N.ParseNode[] = [];
+    let cell: N.Expression = [];
+    const flushCell = () => {
+      if (cell.length) row.push({ type: "group", mode: this.mode, body: cell } as N.ParseNode);
+      cell = [];
+    };
+    const flushRow = () => { flushCell(); if (row.length) rows.push(row); row = []; };
+    while (true) {
+      const p = this.peek();
+      if (p.type === "end" || p.type === "eof") break;
+      if (p.type === "command" && (p.value === "\\" || p.value === "cr" || p.value === "newline")) { this.next(); flushRow(); continue; }
+      if (p.type === "align") { this.next(); flushCell(); continue; }
+      if (p.type === "text" && p.value === "@") {
+        flushCell();
+        this.next();
+        const labels: N.Expression[] = [];
+        let dir = "";
+        for (;;) {
+          const t = this.peek();
+          if (t.type === "text" && /[<>=VA|.]/.test(t.value)) { dir += t.value; this.next(); continue; }
+          if (t.type === "group_open") { this.next(); labels.push(this.parseExpression()); this.expect("group_close"); continue; }
+          break;
+        }
+        row.push(this.cdArrowNode(dir, labels));
+        continue;
+      }
+      const n = this.parseUnary();
+      if (n) cell.push(n);
+    }
+    flushRow();
+    this.expect("end", envName);
+    return rows;
   }
 
   private parseArrayRows(envName: string): N.Expression[] {

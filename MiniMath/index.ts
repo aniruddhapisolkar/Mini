@@ -17,6 +17,8 @@ export interface MathOptions {
   throwOnError?: boolean;
   errorColor?: string;
   macros?: Record<string, string>;
+  /** Known label -> number mappings for \ref / \eqref. */
+  labels?: Record<string, string>;
   minRuleThickness?: number;
   maxSize?: number;
   maxExpand?: number;
@@ -48,19 +50,60 @@ export function parseLatex(latex: string, options: MathOptions = {}): { expr: Ex
   }
 }
 
+/**
+ * Resolve \label / \ref / \eqref in place: labels get equation numbers in
+ * document order, refs render the number (or "??" when unknown).
+ */
+export function resolveReferences(expr: Expression, provided: Record<string, string> = {}): Expression {
+  const labels = new Map<string, string>();
+  let counter = 0;
+  const each = (nodes: Expression, fn: (n: any) => void): void => {
+    for (const node of nodes as any[]) {
+      fn(node);
+      for (const key of Object.keys(node)) {
+        const v = node[key];
+        if (Array.isArray(v) && v.length && v[0] && typeof v[0] === "object" && "type" in v[0]) each(v as Expression, fn);
+        else if (v && typeof v === "object" && "type" in v) each([v], fn);
+      }
+    }
+  };
+  each(expr, (node) => {
+    if (node.type === "label" && !labels.has(node.id)) { counter++; labels.set(node.id, provided[node.id] ?? String(counter)); }
+  });
+  const rewrite = (nodes: Expression): Expression => {
+    const out: Expression = [];
+    for (const node of nodes as any[]) {
+      for (const key of Object.keys(node)) {
+        const v = node[key];
+        if (Array.isArray(v) && v.length && v[0] && typeof v[0] === "object" && "type" in v[0]) node[key] = rewrite(v as Expression);
+        else if (v && typeof v === "object" && "type" in v) node[key] = rewrite([v])[0];
+      }
+      if (node.type === "label") continue;
+      if (node.type === "ref") {
+        const value = labels.get(node.id) ?? provided[node.id] ?? "??";
+        out.push({ type: "text", mode: "text", text: node.eqref ? `(${value})` : value } as any);
+        continue;
+      }
+      out.push(node);
+    }
+    return out;
+  };
+  return rewrite(expr);
+}
+
 export function renderToHTML(latex: string, options: MathOptions = {}): string {
   const { expr, error } = parseLatex(latex, options);
   if (error) {
     const color = options.errorColor ?? "#cc0000";
     return `<span class="katex-error" style="color:${escapeHtml(color)}">${escapeHtml(latex)}</span>`;
   }
-  return buildHTML(expr!, options, latex);
+  return buildHTML(resolveReferences(expr!, options.labels), options, latex);
 }
 
 export function renderToMathML(latex: string, options: MathOptions = {}): string {
   const { expr } = parseLatex(latex, options);
   if (!expr) return "";
-  return buildMathML(expr, options.displayMode ?? false, latex);
+  return buildMathML(resolveReferences(expr, options.labels), options.displayMode ?? false, latex);
 }
 
 export const mathModule: ModuleDescriptor = {

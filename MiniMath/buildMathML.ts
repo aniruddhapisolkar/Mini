@@ -128,6 +128,30 @@ function mmlNode(node: any): string {
       const close = node.rightDelim ? `<mo>${escapeXml(node.rightDelim)}</mo>` : "";
       return `<mrow>${open}<mtable>${rows}</mtable>${close}</mrow>`;
     }
+    case "label":
+      return "";
+    case "ref":
+      return `<mtext>${escapeXml(node.eqref ? "(??)" : "??")}</mtext>`;
+    case "sideset": {
+      const scripts = (pair: any): string => {
+        if (!pair) return "";
+        const sup = Array.isArray(pair.sup) ? pair.sup.map(mmlNode).join("") : "";
+        const sub = Array.isArray(pair.sub) ? pair.sub.map(mmlNode).join("") : "";
+        return `<munderover><mrow></mrow><mrow>${sub}</mrow><mrow>${sup}</mrow></munderover>`;
+      };
+      return `<mrow>${scripts(node.left)}${mmlNode(node.base)}${scripts(node.right)}</mrow>`;
+    }
+    case "cd": {
+      const rows = (node.body as any[][]).map(row => `<mtr>${row.map(cell => `<mtd>${mmlNode(cell)}</mtd>`).join("")}</mtr>`).join("");
+      return `<mtable>${rows}</mtable>`;
+    }
+    case "cdArrow": {
+      const glyphs: Record<string, string> = { right: "→", left: "←", down: "↓", up: "↑", eq: "=", veq: "‖", empty: "" };
+      const labels = [node.labelAbove, node.labelBelow, node.labelLeft, node.labelRight]
+        .filter((l: unknown) => Array.isArray(l) && l.length)
+        .map((l: any) => `<mrow>${l.map(mmlNode).join("")}</mrow>`).join("");
+      return `<mrow>${labels}<mo>${escapeXml(glyphs[String(node.kind)] ?? "")}</mo></mrow>`;
+    }
     case "group": case "macro": {
       const body = Array.isArray(node.body) ? (node.body as Expression).map(mmlNode).join("") : "";
       return body;

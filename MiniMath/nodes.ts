@@ -9,7 +9,7 @@ export type ParseNodeType =
   | "macro" | "cr" | "binom" | "overbrace" | "underbrace" | "not" | "cancel"
   | "operatorname" | "textop" | "array" | "matrix" | "cases" | "aligned"
   | "stack" | "lap" | "reflectbox" | "includegraphics" | "html" | "mathchoice" | "macroparam" | "enclose"
-  | "multicolumn" | "multirow";
+  | "multicolumn" | "multirow" | "label" | "ref" | "sideset" | "cd" | "cdArrow";
 
 export interface ParseNode {
   type: ParseNodeType;
