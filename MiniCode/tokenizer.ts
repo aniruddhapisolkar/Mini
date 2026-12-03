@@ -1,6 +1,7 @@
 // MiniCode — Tokenizer (regex-based, Prism-style) with multi-language grammars
 
 import type { CodeToken, LanguageGrammar, TokenScope } from "./types.js";
+import { LANGUAGE_TABLE, LANGUAGE_ALIASES } from "./languages.js";
 
 function makeGrammar(id: string, rules: Array<[TokenScope, RegExp]>, aliases?: string[]): LanguageGrammar {
   const g: LanguageGrammar = { id, rules: rules.map(([scope, pattern]) => ({ scope, pattern })) };
@@ -383,6 +384,16 @@ reg(() => makeGrammar("r", [
 
 // Default fallback
 reg(() => makeGrammar("text", [], ["plain", "txt"]));
+
+// Table-driven grammars: ids and aliases are known without building any regex.
+for (const lang of LANGUAGE_TABLE) {
+  grammars[lang.id] = lang.build;
+}
+for (const [id, aliases] of Object.entries(LANGUAGE_ALIASES)) {
+  const factory = grammars[id];
+  if (!factory) continue;
+  for (const alias of aliases) grammars[alias] = factory;
+}
 
 const grammarInstanceCache = new Map<string, LanguageGrammar>();
 

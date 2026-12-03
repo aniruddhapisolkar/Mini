@@ -67,3 +67,24 @@ describe("MiniCode tokenizer", () => {
     expect(getTheme("not-a-theme")).toBe(getTheme("github-light"));
   });
 });
+
+describe("MiniCode language coverage", () => {
+  it("registers at least 100 distinct grammars", () => {
+    const ids = new Set(listLanguages().map(l => getGrammar(l).id));
+    expect(ids.size).toBeGreaterThanOrEqual(100);
+  });
+
+  it("tokenizes table-driven languages with real scopes", () => {
+    const scopes = (src: string, lang: string) => new Set(tokenize(src, lang).map(t => t.scope));
+    expect(scopes("class A { public int X { get; set; } }", "csharp")).toContain("keyword");
+    expect(scopes("const std = @import(\"std\");", "zig")).toContain("string");
+    expect(scopes("(defn f [x] (+ x 1))", "clojure")).toContain("keyword");
+    expect(scopes("resource \"aws_s3_bucket\" \"b\" { bucket = \"x\" }", "terraform")).toContain("attribute");
+    expect(scopes("[sec]\nkey = value", "ini")).toContain("section");
+    expect(scopes("mov eax, 1\nret", "asm")).toContain("keyword");
+  });
+
+  it("falls back to plain text for unknown languages", () => {
+    expect(tokenize("x", "not-a-language").every(t => t.scope === "plain")).toBe(true);
+  });
+});

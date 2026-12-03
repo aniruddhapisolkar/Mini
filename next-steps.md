@@ -83,7 +83,6 @@ State: typecheck and test suite pass; zero runtime dependencies. All six modules
 ## 4. MiniCode (Jimbo) — language coverage & features
 
 ### Missing
-- More languages (currently 30 grammars; target 100+)
 - Nested/embedded languages
 - Code folding
 - Token annotations
