@@ -104,15 +104,19 @@ lanes, use case, network, venn, wardley, architecture and dependency.
 
 ## 7. MiniRender (shared) — remaining
 
+### Done
+- WebGL backend (node bounds as quads; text stays on html, svg or canvas)
+- EventBus plus bindEvents with disposers for listener cleanup
+- Profiler for named operations
+- Serialization: serializeNode / serializeToJSON / deserializeFromJSON
+- Incremental rendering: diffNodes and applyPatches
+- Accessibility: applyAria and announce (live region)
+- Export: SVG, JSON and PNG (rasterize through a canvas)
+- Security: cspGuidance plus the existing sanitizer and isSafeUrl
+
 ### Missing
-- WebGL backend
-- Event handling (full)
-- Export (PNG, PDF, SVG, JSON) — partial
-- Accessibility (ARIA, keyboard, screen reader)
-- Security (CSP guidance; sanitization exists in MiniRender/text)
-- Profiling/diagnostics
-- Incremental rendering
-- Serialization
+- PDF export
+- WebGL text rendering
 
 ## 8. Size optimization
 

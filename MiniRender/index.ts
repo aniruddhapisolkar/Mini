@@ -78,6 +78,12 @@ export function createScope(id: string, variables: Record<string, string> = {}, 
 export { htmlBackend } from "./backends/html.js";
 export { svgBackend } from "./backends/svg.js";
 export { canvasBackend, createCanvasBackend } from "./backends/canvas.js";
+export { webglBackend, createWebGLBackend, isWebGLAvailable } from "./backends/webgl.js";
+export {
+  EventBus, bindEvents, Profiler, serializeNode, serializeToJSON, deserializeFromJSON,
+  diffNodes, applyPatches, applyAria, announce, exportRender, rasterize, cspGuidance,
+} from "./core/runtime.js";
+export type { Patch, ProfileEntry, AriaOptions, ExportFormat } from "./core/runtime.js";
 export { createRenderHandle } from "./core/lifecycle.js";
 export type { BackendId } from "./core/types.js";
 export type { Backend } from "./core/interfaces.js";
