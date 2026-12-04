@@ -46,15 +46,18 @@ All Mermaid 12.1.0 families now parse and render: git graph, journey, timeline,
 kanban, quadrant, sankey, treemap, xy chart, block, C4, requirement, activity
 lanes, use case, network, venn, wardley, architecture and dependency.
 
-### Missing features
-- Interactive diagrams (click, hover, drag, select, zoom/pan)
+### Done
+- Interactions: click and hover callbacks, node selection, node dragging,
+  wheel zoom and background pan, all with a disposer
+- Accessibility: node groups are keyboard-reachable buttons with ARIA labels
+- Edge routing around node obstacles (routeEdge)
+- Custom shapes through registerShape
+- Viewport virtualization for graphs above 400 nodes
+- Export: SVG, JSON and PNG through the shared export helper
+
+### Missing
 - Animations (entrance, path animation, transitions)
-- Edge routing (obstacle avoidance)
-- Custom shapes
-- Accessibility (ARIA, keyboard nav, reduced motion)
-- Export (PNG via shared export infra)
-- Virtualization for large graphs
-- Incremental update on small changes
+- Incremental update of large graphs without a full re-render
 
 ## 3. MiniText (Jimbo) — CommonMark spec compliance
 

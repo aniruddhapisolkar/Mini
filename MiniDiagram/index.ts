@@ -8,6 +8,21 @@ import type {
 } from "../MiniRender/core/interfaces.js";
 import { register } from "../MiniRender/core/registry.js";
 import { parseExtra, renderExtraSVG } from "./extra.js";
+import { routeEdge, pointsToAttribute, applyDiagramAria, attachDiagramInteractions } from "./interact.js";
+import { exportRender } from "../MiniRender/core/runtime.js";
+import type { Obstacle } from "./interact.js";
+
+export { attachDiagramInteractions, applyDiagramAria, routeEdge, pointsToAttribute } from "./interact.js";
+export type { DiagramInteractionOptions, Obstacle, RoutePoint } from "./interact.js";
+
+/** Custom node shapes: return the SVG for a node box. */
+export type ShapeRenderer = (node: { x: number; y: number; w: number; h: number; label: string }) => string;
+const customShapes = new Map<string, ShapeRenderer>();
+
+/** Register a custom node shape, usable as `shape` in a parsed diagram. */
+export function registerShape(name: string, renderer: ShapeRenderer): void {
+  customShapes.set(name, renderer);
+}
 
 /** Renders `$...$` labels; MiniMath registers one so MiniDiagram stays independent. */
 export type MathLabelRenderer = (latex: string) => string;
@@ -393,6 +408,7 @@ export function renderSVG(model: DiagramModel): string {
   const parts: string[] = [];
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" class="mini-diagram">`);
   parts.push(arrowDefinition);
+  const obstacles: Obstacle[] = nodes.map(n => ({ x: n.x, y: n.y, w: n.w, h: n.h }));
   for (const e of model.edges) {
     const a = byId.get(e.from); const b = byId.get(e.to);
     if (!a || !b) continue;
@@ -400,11 +416,15 @@ export function renderSVG(model: DiagramModel): string {
     const dash = e.style === "dashed" ? "stroke-dasharray:4,3;" : e.style === "dotted" ? "stroke-dasharray:2,2;" : "";
     const sw = e.style === "thick" ? 2.5 : 1.5;
     const marker = e.arrow ? " marker-end=\"url(#arrow)\"" : "";
-    parts.push(`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" stroke="currentColor" stroke-width="${sw}" style="${dash}"${marker}/>`); 
+    const others = obstacles.filter(o => !(o.x === a.x && o.y === a.y) && !(o.x === b.x && o.y === b.y));
+    const points = routeEdge({ x: ax, y: ay }, { x: bx, y: by }, others);
+    parts.push(`<g class="mini-diagram-edge" data-from="${escapeXml(e.from)}" data-to="${escapeXml(e.to)}">`);
+    parts.push(`<polyline points="${pointsToAttribute(points)}" fill="none" stroke="currentColor" stroke-width="${sw}" style="${dash}"${marker}/>`);
     if (e.label) {
       const mx = (ax + bx) / 2, my = (ay + by) / 2;
       parts.push(`<text x="${mx}" y="${my}" text-anchor="middle" font-size="11" fill="currentColor">${escapeXml(e.label)}</text>`);
     }
+    parts.push("</g>");
   }
   for (const n of nodes) {
     const cx = n.x + n.w / 2, cy = n.y + n.h / 2;
@@ -417,9 +437,12 @@ export function renderSVG(model: DiagramModel): string {
       shapeSvg = `<polygon points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5"/>`;
     } else if (n.shape === "circle") {
       shapeSvg = `<ellipse cx="${cx}" cy="${cy}" rx="${n.w/2}" ry="${n.h/2}" fill="none" stroke="currentColor" stroke-width="1.5"/>`;
+    } else if (customShapes.has(n.shape)) {
+      shapeSvg = customShapes.get(n.shape)!({ x: n.x, y: n.y, w: n.w, h: n.h, label: n.label });
     } else {
       shapeSvg = `<rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="4" ry="4" fill="none" stroke="currentColor" stroke-width="1.5"/>`;
     }
+    parts.push(`<g class="mini-diagram-node" data-node-id="${escapeXml(n.id)}" data-label="${escapeXml(n.label)}">`);
     parts.push(shapeSvg);
     if (/\$/.test(n.label)) {
       const mathHtml = mathRenderer ? mathRenderer(n.label.replace(/\$/g, "")) : escapeXml(n.label);
@@ -427,6 +450,7 @@ export function renderSVG(model: DiagramModel): string {
     } else {
       parts.push(`<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12" fill="currentColor">${escapeXml(n.label)}</text>`);
     }
+    parts.push("</g>");
   }
   parts.push(`</svg>`);
   return parts.join("");
@@ -605,6 +629,12 @@ export const diagramModule: ModuleDescriptor = {
     wrapper.className = "mini-diagram";
     wrapper.innerHTML = renderSVG(m);
     container.appendChild(wrapper);
+    const svg = wrapper.querySelector("svg");
+    let disposeInteractions: (() => void) | undefined;
+    if (svg) {
+      applyDiagramAria(svg);
+      disposeInteractions = attachDiagramInteractions(svg, (m.metadata?.interactions as any) ?? {});
+    }
     const handle: RenderHandle = {
       id: node.id,
       update(input) {
@@ -612,9 +642,11 @@ export const diagramModule: ModuleDescriptor = {
         m = newModel;
         wrapper.innerHTML = renderSVG(m);
       },
-      destroy() { wrapper.remove(); },
+      destroy() { disposeInteractions?.(); wrapper.remove(); },
       async export(format) {
         if (format === "svg" || format === "html") return new Blob([wrapper.innerHTML], { type: "image/svg+xml" });
+        if (format === "png" && svg) return exportRender(svg, "png");
+        if (format === "json") return new Blob([JSON.stringify(m, null, 2)], { type: "application/json" });
         return new Blob([]);
       },
     };
