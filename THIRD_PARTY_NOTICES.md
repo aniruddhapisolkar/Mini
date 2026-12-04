@@ -26,7 +26,8 @@ Audit method: searched the repository for bundled third-party assets (fonts, WAS
 
 ### Bundled assets
 - **Result**: no bundled font files, WASM binaries, or images were found. MiniMath implements layout with CSS spans (no KaTeX font metrics data bundled); MiniCode ships original regex grammars written for this project.
-- `tests/spec.json` is the CommonMark 0.31.2 specification example corpus. `MiniText/entities.ts` is an auto-generated table of HTML5 named character references. The entity table's generation script and exact upstream revision are not recorded in this repository; provenance needs verification before release.
+- `tests/spec.json` is the CommonMark 0.31.2 specification example corpus, redistributed under the spec's CC BY-SA 4.0 licence with attribution to the CommonMark project. It is a test fixture and is not part of the published package (`files` contains only `dist`).
+- `MiniText/entities.ts` holds 2125 HTML5 named character references in semicolon form, matching the WHATWG HTML Standard entity list (the WHATWG standard is published under CC BY 4.0). The table is data, not code, and is redistributed with attribution to the WHATWG HTML Standard. The exact upstream revision and the original generation script are not recorded in this repository; record them before a release.
 - Re-audit if fonts, WASM, or vendored grammars are added. Do not treat the absence of runtime dependencies as proof that all redistributed data has been reviewed.
 
 ### KaTeX Fonts
@@ -57,9 +58,13 @@ Audit method: searched the repository for bundled third-party assets (fonts, WAS
 |------------|---------|-------|
 | TypeScript | Apache-2.0 | Build tooling |
 | Vitest | MIT | Testing |
+| esbuild | MIT | Bundling (`npm run build:bundle`) |
+| jsdom | MIT | DOM tests only; not shipped |
 
 ## Notes
 
 - Mini targets zero external runtime dependencies. Development dependencies are acceptable when justified.
 - All derived code must maintain attribution and license notices.
-- Comprehensive license compliance audit will be performed in Phase 6 (Hardening and Release).
+- MiniCode grammars are original regex grammars written for this project; no TextMate grammar data, Oniguruma or WASM is bundled.
+- MiniDiagram, MiniChart and MiniTable render with SVG, Canvas and DOM primitives; no third-party rendering code is bundled.
+- Re-audit required if fonts, WASM binaries or vendored grammars are added.

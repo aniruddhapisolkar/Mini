@@ -45,6 +45,17 @@ import { textModule } from "mini/text";
 import { codeModule } from "mini/code";
 ```
 
+## Documentation
+
+- [API reference](docs/API.md)
+- [Migration guide](docs/MIGRATION.md)
+- [Examples](docs/EXAMPLES.md)
+- [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+Selective bundles stay independent: the root `mini` entry registers the
+MiniCode highlighter for MiniText fenced code and the MiniMath renderer for
+diagram labels. See the migration guide for the two-line wiring.
+
 ## Standalone HTML
 
 `npm run build:bundle` produces self-contained, minified ES module bundles in `dist-bundle/`.

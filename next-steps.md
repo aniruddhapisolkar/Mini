@@ -155,7 +155,12 @@ work in MiniChart and MiniTable.
 
 ## 10. Documentation
 
-- Need: API reference, examples, migration guides (per-module docs/READMEs exist).
+Done: `docs/API.md` (API reference), `docs/MIGRATION.md` (migration guides from
+KaTeX, Mermaid, Prism/Shiki, Chart.js and TanStack Table, plus the behaviour
+changes inside Mini) and `docs/EXAMPLES.md`; README links them.
+
+Still open: per-module API pages for the modules that only have short docs,
+and a versioned changelog.
 
 ## 11. Testing
 
@@ -167,8 +172,13 @@ work in MiniChart and MiniTable.
 
 ## 12. Licensing
 
-- Verify provenance of the HTML entity table and review redistribution notices for the CommonMark fixture corpus before release. See THIRD_PARTY_NOTICES.md.
-- Re-audit required if fonts, WASM binaries, or vendored grammars are ever added.
+Done: `THIRD_PARTY_NOTICES.md` records the CommonMark fixture corpus
+(CC BY-SA 4.0), the WHATWG HTML5 entity table (CC BY 4.0, data), the dev-only
+dependencies (TypeScript, Vitest, esbuild, jsdom) and confirms that no fonts,
+WASM or vendored grammars are bundled.
+
+Still open: record the exact WHATWG revision and generation script for
+`MiniText/entities.ts` before a release.
 
 ## Priority order for next agents
 
