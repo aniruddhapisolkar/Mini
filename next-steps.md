@@ -91,15 +91,16 @@ lanes, use case, network, venn, wardley, architecture and dependency.
 
 ## 6. MiniTable (Cortana) — remaining
 
+### Done
+- Column pinning (sticky left and right)
+- Hierarchical rows with expand and collapse
+- Custom cell renderers per column, which also carry content from other modules
+- Streaming appends (appendRows) and reactive onChange notifications
+- CSV and JSON import and export
+- Arrow-key navigation between cells
+
 ### Missing
-- Column pinning
-- Hierarchical rows
-- Custom cell renderers
-- Streaming data
-- Reactive updates
-- Data import/export
-- Keyboard navigation
-- Embedded content from other Mini modules
+- Row grouping combined with virtualization
 
 ## 7. MiniRender (shared) — remaining
 

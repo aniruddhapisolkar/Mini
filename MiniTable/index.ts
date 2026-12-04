@@ -8,6 +8,14 @@ import type {
 } from "../MiniRender/core/interfaces.js";
 import { register } from "../MiniRender/core/registry.js";
 import { createRenderHandle } from "../MiniRender/core/lifecycle.js";
+import { flattenHierarchy, pinOffsets, applyPin, appendRows, toCSV, toJSON, fromCSV, fromJSON } from "./features.js";
+import type { RowEntry } from "./features.js";
+
+export { appendRows, toCSV, toJSON, fromCSV, fromJSON, flattenHierarchy, pinOffsets, applyPin };
+export type { RowEntry };
+
+/** Custom cell renderer: return a DOM node, or an HTML string. */
+export type CellRenderer = (value: unknown, row: TableRow, column: TableColumn) => Node | string;
 
 // ---- Table data model ----
 
@@ -17,11 +25,15 @@ interface TableColumn {
   width?: number;
   sortable?: boolean;
   filterable?: boolean;
+  /** Keep the column visible while scrolling. */
+  pin?: "left" | "right";
 }
 
 interface TableRow {
   id: string;
   cells: Record<string, unknown>;
+  /** Child rows for hierarchical tables. */
+  children?: TableRow[];
 }
 
 interface TableModel extends SemanticModel {
@@ -52,6 +64,14 @@ interface TableModel extends SemanticModel {
   groupBy: string[];
   editable: boolean;
   editingCell: { rowId: string; colId: string } | null;
+  /** Render rows as a tree with expand and collapse. */
+  hierarchical?: boolean;
+  /** Custom cell renderers, keyed by column id. */
+  renderers?: Record<string, CellRenderer>;
+  /** Arrow-key navigation between cells. Default: true. */
+  keyboard?: boolean;
+  /** Called after every redraw, for reactive updates. */
+  onChange?: (model: TableModel) => void;
 }
 
 // ---- Helpers ----
@@ -103,7 +123,7 @@ function visibleColumns(m: TableModel): TableColumn[] {
 
 function canVirtualize(m: TableModel): boolean {
   // Variable-height detail rows, group headings and edit controls don't fit fixed-height spacers.
-  return m.virtualized && !m.expandable && !m.groupBy.length && !m.editable;
+  return m.virtualized && !m.expandable && !m.groupBy.length && !m.editable && !m.hierarchical;
 }
 
 function positiveNumber(value: number | undefined, fallback: number, integer = false): number {
@@ -134,12 +154,13 @@ export const tableModule: ModuleDescriptor = {
   capabilities: ["render:html", "measure:intrinsic", "perf:virtualize", "a11y:aria", "a11y:screenreader"],
   supportedBackends: ["html"],
   parse(input: unknown, options?: unknown): TableModel {
-    const opts = (options ?? {}) as { pageSize?: number; striped?: boolean; bordered?: boolean; virtualized?: boolean; rowHeight?: number; viewportHeight?: number; selectable?: boolean; resizable?: boolean; showFooter?: boolean; footerCells?: Record<string, string>; aggregation?: Record<string, "sum" | "avg" | "count" | "min" | "max">; highlightFilter?: boolean; columnVisibility?: Record<string, boolean>; columnOrder?: string[]; expandable?: boolean; groupBy?: string[]; editable?: boolean };
+    const opts = (options ?? {}) as { pageSize?: number; striped?: boolean; bordered?: boolean; virtualized?: boolean; rowHeight?: number; viewportHeight?: number; selectable?: boolean; resizable?: boolean; showFooter?: boolean; footerCells?: Record<string, string>; aggregation?: Record<string, "sum" | "avg" | "count" | "min" | "max">; highlightFilter?: boolean; columnVisibility?: Record<string, boolean>; columnOrder?: string[]; expandable?: boolean; groupBy?: string[]; editable?: boolean; hierarchical?: boolean; renderers?: Record<string, CellRenderer>; keyboard?: boolean; onChange?: (model: TableModel) => void };
     const raw = (input ?? {}) as { columns?: TableColumn[]; rows?: TableRow[] };
     const columns = (raw.columns ?? []).map(col => ({ ...col }));
     const rows = (raw.rows ?? []).map((r, i) => ({
       id: r.id ?? `row-${i}`,
       cells: Object.assign(Object.create(null) as Record<string, unknown>, r.cells),
+      ...(r.children ? { children: r.children } : {}),
     }));
     return {
       kind: "table",
@@ -170,6 +191,10 @@ export const tableModule: ModuleDescriptor = {
       groupBy: opts.groupBy ?? [],
       editable: opts.editable ?? false,
       editingCell: null,
+      ...(opts.hierarchical !== undefined ? { hierarchical: opts.hierarchical } : {}),
+      ...(opts.renderers !== undefined ? { renderers: opts.renderers } : {}),
+      ...(opts.keyboard !== undefined ? { keyboard: opts.keyboard } : {}),
+      ...(opts.onChange !== undefined ? { onChange: opts.onChange } : {}),
     };
   },
   render(model: SemanticModel, ctx: RenderContext): RenderResult {
@@ -184,6 +209,7 @@ export const tableModule: ModuleDescriptor = {
       current = drawTable(m, redraw);
       previous.dispose();
       previous.container.replaceWith(current.container);
+      m.onChange?.(m);
       if (filterFocused) {
         current.filterInput.focus();
         current.filterInput.setSelectionRange(selectionStart, selectionEnd);
@@ -227,7 +253,11 @@ function drawTable(m: TableModel, redraw: () => void) {
   const border = "1px solid var(--mini-table-border)";
   const filtered = filterRows(m);
   const sorted = sortRows(filtered, m.sortColumn, m.sortDirection);
-  const totalPages = Math.max(1, Math.ceil(sorted.length / m.pageSize));
+  const entries: RowEntry[] = m.hierarchical
+    ? flattenHierarchy(sorted, m.expandedRows)
+    : sorted.map(row => ({ row, depth: 0, hasChildren: false }));
+  const pins = pinOffsets(visibleCols);
+  const totalPages = Math.max(1, Math.ceil(entries.length / m.pageSize));
   m.currentPage = Math.max(0, Math.min(m.currentPage, totalPages - 1));
   const virtualized = canVirtualize(m);
   const cleanup: Array<() => void> = [];
@@ -289,6 +319,8 @@ function drawTable(m: TableModel, redraw: () => void) {
     th.style.textAlign = "left";
     if (m.bordered) th.style.borderBottom = "2px solid var(--mini-table-border)";
     if (col.width !== undefined) th.style.width = `${col.width}px`;
+    applyPin(th, col, pins);
+    th.style.zIndex = "2";
     if (col.sortable !== false) {
       th.style.cursor = "pointer";
       th.tabIndex = 0;
@@ -358,7 +390,29 @@ function drawTable(m: TableModel, redraw: () => void) {
 
   const tbody = document.createElement("tbody");
   table.appendChild(tbody);
-  const appendRow = (row: TableRow, index: number) => {
+  if (m.keyboard !== false) {
+    table.addEventListener("keydown", (ev) => {
+      const keys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"];
+      if (!keys.includes(ev.key)) return;
+      const target = ev.target as HTMLElement;
+      if (target.tagName !== "TD" || !target.dataset.cell) return;
+      const cells = Array.from(tbody.querySelectorAll<HTMLTableCellElement>("td[data-cell]"));
+      const index = cells.indexOf(target as HTMLTableCellElement);
+      if (index < 0) return;
+      const perRow = Math.max(1, visibleCols.length);
+      let next = index;
+      if (ev.key === "ArrowRight") next = Math.min(cells.length - 1, index + 1);
+      else if (ev.key === "ArrowLeft") next = Math.max(0, index - 1);
+      else if (ev.key === "ArrowDown") next = Math.min(cells.length - 1, index + perRow);
+      else if (ev.key === "ArrowUp") next = Math.max(0, index - perRow);
+      else if (ev.key === "Home") next = 0;
+      else next = cells.length - 1;
+      ev.preventDefault();
+      cells[next]?.focus();
+    });
+  }
+  const appendRow = (entry: RowEntry, index: number) => {
+    const row = entry.row;
     const tr = document.createElement("tr");
     if (virtualized) tr.style.height = `${m.rowHeight}px`;
     if (m.striped && index % 2 === 1) tr.style.backgroundColor = "var(--mini-stripe, rgba(128,128,128,0.08))";
@@ -393,9 +447,30 @@ function drawTable(m: TableModel, redraw: () => void) {
       td.appendChild(cb);
       tr.appendChild(td);
     }
-    visibleCols.forEach(col => {
+    visibleCols.forEach((col, ci) => {
       const td = document.createElement("td");
-      const val = String(row.cells[col.id] ?? "");
+      const raw = row.cells[col.id];
+      const val = String(raw ?? "");
+      td.dataset.cell = `${row.id}:${col.id}`;
+      td.dataset.row = row.id;
+      td.dataset.col = col.id;
+      if (m.keyboard !== false) td.tabIndex = -1;
+      applyPin(td, col, pins);
+      if (entry.depth > 0 && ci === 0) td.style.paddingLeft = `${8 + entry.depth * 16}px`;
+      let toggle: HTMLButtonElement | undefined;
+      if (entry.hasChildren && ci === 0) {
+        toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.textContent = m.expandedRows.has(row.id) ? "▾" : "▸";
+        toggle.setAttribute("aria-expanded", String(m.expandedRows.has(row.id)));
+        toggle.setAttribute("aria-label", `Toggle children of ${row.id}`);
+        toggle.style.marginRight = "4px";
+        toggle.addEventListener("click", () => {
+          if (m.expandedRows.has(row.id)) m.expandedRows.delete(row.id);
+          else m.expandedRows.add(row.id);
+          redraw();
+        });
+      }
       td.style.padding = virtualized ? "0 8px" : "8px";
       if (virtualized) td.style.whiteSpace = "nowrap";
       if (m.bordered) td.style.borderBottom = border;
@@ -428,8 +503,17 @@ function drawTable(m: TableModel, redraw: () => void) {
         });
         td.appendChild(input);
       } else {
-        showCell(td, val, m.highlightFilter && col.filterable !== false ? m.filter : "");
+        const renderer = m.renderers?.[col.id];
+        if (renderer) {
+          const rendered = renderer(raw, row, col);
+          if (typeof rendered === "string") td.insertAdjacentHTML("beforeend", rendered);
+          else td.appendChild(rendered);
+        } else {
+          showCell(td, val, m.highlightFilter && col.filterable !== false ? m.filter : "");
+        }
       }
+      // the toggle goes in front of the cell content, which may replace children
+      if (toggle) td.insertBefore(toggle, td.firstChild);
       tr.appendChild(td);
     });
     tbody.appendChild(tr);
@@ -447,7 +531,7 @@ function drawTable(m: TableModel, redraw: () => void) {
 
   const info = document.createElement("span");
   const setInfo = (start: number, end: number) => {
-    info.textContent = `Showing ${sorted.length ? start + 1 : 0}-${end} of ${sorted.length}`;
+    info.textContent = `Showing ${entries.length ? start + 1 : 0}-${end} of ${entries.length}`;
   };
   if (virtualized) {
     const viewport = document.createElement("div");
@@ -469,17 +553,17 @@ function drawTable(m: TableModel, redraw: () => void) {
       tbody.appendChild(tr);
     };
     const renderWindow = () => {
-      const start = Math.max(0, Math.min(sorted.length - 1, Math.floor((viewport.scrollTop - thead.offsetHeight) / m.rowHeight)));
+      const start = Math.max(0, Math.min(entries.length - 1, Math.floor((viewport.scrollTop - thead.offsetHeight) / m.rowHeight)));
       if (start === previousStart) return;
       previousStart = start;
-      const end = Math.min(start + visibleCount, sorted.length);
+      const end = Math.min(start + visibleCount, entries.length);
       tbody.replaceChildren();
       spacer(start * m.rowHeight);
       for (let i = start; i < end; i++) {
-        const row = sorted[i];
-        if (row) appendRow(row, i);
+        const entry = entries[i];
+        if (entry) appendRow(entry, i);
       }
-      spacer((sorted.length - end) * m.rowHeight);
+      spacer((entries.length - end) * m.rowHeight);
       setInfo(start, end);
     };
     let frame: number | undefined;
@@ -494,8 +578,9 @@ function drawTable(m: TableModel, redraw: () => void) {
     renderWindow();
   } else {
     const start = m.currentPage * m.pageSize;
-    const pageRows = sorted.slice(start, start + m.pageSize);
+    const pageRows = entries.slice(start, start + m.pageSize).map(e => e.row);
     const groups = groupRows(pageRows, m.groupBy);
+    const byId = new Map(entries.map(e => [e.row.id, e]));
     groups.forEach(({ label, rows }) => {
       if (m.groupBy.length) {
         const tr = document.createElement("tr");
@@ -508,9 +593,9 @@ function drawTable(m: TableModel, redraw: () => void) {
         tr.appendChild(td);
         tbody.appendChild(tr);
       }
-      rows.forEach(appendRow);
+      rows.forEach((row, i) => appendRow(byId.get(row.id) ?? { row, depth: 0, hasChildren: false }, i));
     });
-    setInfo(start, Math.min(start + m.pageSize, sorted.length));
+    setInfo(start, Math.min(start + m.pageSize, entries.length));
     container.appendChild(table);
   }
 
