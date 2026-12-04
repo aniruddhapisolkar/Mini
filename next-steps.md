@@ -78,16 +78,16 @@ lanes, use case, network, venn, wardley, architecture and dependency.
 
 ## 5. MiniChart (Cortana) — remaining
 
+### Done
+- Candlestick (OHLC), heatmap, box plot and histogram charts
+- Logarithmic y scale
+- Wheel zoom and drag pan over the category window (zoomChart / panChart)
+- Large-dataset downsampling (maxPoints, default 2000)
+- Real-time appends via appendChartPoint plus handle.update()
+
 ### Missing
-- Animations (partial: CSS transitions added; needs entrance/path animation)
-- Zooming/panning
-- Real-time data updates
-- Large dataset optimization
-- Financial charts (candlestick, OHLC)
-- Heatmaps
-- Box plots
-- Histograms
-- Logarithmic scales
+- Entrance and path animations
+- Percentage-of-viewport responsiveness for polar charts
 
 ## 6. MiniTable (Cortana) — remaining
 

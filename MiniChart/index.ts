@@ -11,13 +11,20 @@ import { createRenderHandle } from "../MiniRender/core/lifecycle.js";
 
 // ---- Chart data model ----
 
-type ChartType = "line" | "bar" | "bar-horizontal" | "area" | "scatter" | "pie" | "doughnut" | "radar" | "bubble" | "polarArea" | "mixed";
+type ChartType = "line" | "bar" | "bar-horizontal" | "area" | "scatter" | "pie" | "doughnut" | "radar" | "bubble" | "polarArea" | "mixed"
+  | "candlestick" | "heatmap" | "boxplot" | "histogram";
+
+const CHART_TYPES: ChartType[] = ["line", "bar", "bar-horizontal", "area", "scatter", "pie", "doughnut", "radar", "bubble", "polarArea", "mixed", "candlestick", "heatmap", "boxplot", "histogram"];
 
 interface ChartDataset {
   label: string;
   data: number[];
   color?: string;
   type?: ChartType;
+  /** [open, high, low, close] rows for candlestick charts. */
+  ohlc?: Array<[number, number, number, number]>;
+  /** Raw samples per category for box plots; the whole series for histograms. */
+  samples?: number[][];
 }
 
 interface ChartModel extends SemanticModel {
@@ -32,6 +39,14 @@ interface ChartModel extends SemanticModel {
   legendPosition?: "top" | "bottom" | "left" | "right";
   stacked?: boolean;
   responsive?: boolean;
+  /** Y-axis scale. Default: linear. */
+  scale?: "linear" | "logarithmic";
+  /** Visible fraction of the category axis, for zooming and panning. */
+  zoom?: { start: number; end: number };
+  /** Downsample datasets longer than this. Default: 2000 points. */
+  maxPoints?: number;
+  /** Number of histogram bins. Default: 10. */
+  bins?: number;
   width: number;
   height: number;
 }
@@ -41,6 +56,81 @@ interface ChartModel extends SemanticModel {
 function resolveColor(i: number): string {
   const palette = ["#4e79a7", "#f28e2b", "#e15759", "#76b7b2", "#59a14f", "#edc948", "#b07aa1", "#ff9da7"];
   return palette[i % palette.length] ?? "#999";
+}
+
+/**
+ * Largest-triangle-three-buckets style reduction: keeps the first and last
+ * points and picks the most representative point of each bucket.
+ */
+export function downsample(values: number[], maxPoints: number): number[] {
+  if (maxPoints < 3 || values.length <= maxPoints) return values;
+  const out: number[] = [values[0]!];
+  const bucketSize = (values.length - 2) / (maxPoints - 2);
+  for (let i = 0; i < maxPoints - 2; i++) {
+    const start = Math.floor(i * bucketSize) + 1;
+    const end = Math.min(values.length - 1, Math.floor((i + 1) * bucketSize) + 1);
+    let best = start;
+    let bestDelta = -1;
+    const prev = out[out.length - 1]!;
+    for (let j = start; j < end; j++) {
+      const delta = Math.abs(values[j]! - prev);
+      if (delta > bestDelta) { bestDelta = delta; best = j; }
+    }
+    out.push(values[best]!);
+  }
+  out.push(values[values.length - 1]!);
+  return out;
+}
+
+/** Quartiles [min, q1, median, q3, max] of a sample. */
+export function quartiles(values: number[]): [number, number, number, number, number] {
+  const sorted = [...values].sort((a, b) => a - b);
+  if (!sorted.length) return [0, 0, 0, 0, 0];
+  const at = (p: number): number => {
+    const pos = (sorted.length - 1) * p;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return sorted[lo]! + (sorted[hi]! - sorted[lo]!) * (pos - lo);
+  };
+  return [sorted[0]!, at(0.25), at(0.5), at(0.75), sorted[sorted.length - 1]!];
+}
+
+/** Bin `values` into `bins` equal-width buckets. */
+export function histogramBins(values: number[], bins = 10): Array<{ from: number; to: number; count: number }> {
+  if (!values.length || bins < 1) return [];
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const width = (max - min) / bins || 1;
+  const out = Array.from({ length: bins }, (_, i) => ({ from: min + i * width, to: min + (i + 1) * width, count: 0 }));
+  for (const v of values) out[Math.min(bins - 1, Math.floor((v - min) / width))]!.count++;
+  return out;
+}
+
+/** Narrow or widen the visible category window (factor < 1 zooms in). */
+export function zoomChart(m: ChartModel, factor: number, center = 0.5): ChartModel {
+  const z = m.zoom ?? { start: 0, end: 1 };
+  const current = Math.max(0.02, z.end - z.start);
+  const span = Math.min(1, Math.max(0.02, current * factor));
+  let start = center - (center - z.start) * (span / current);
+  start = Math.min(Math.max(0, start), 1 - span);
+  m.zoom = { start, end: start + span };
+  return m;
+}
+
+/** Shift the visible window by a fraction of its current width. */
+export function panChart(m: ChartModel, delta: number): ChartModel {
+  const z = m.zoom ?? { start: 0, end: 1 };
+  const span = z.end - z.start;
+  const start = Math.min(Math.max(0, z.start + delta * span), 1 - span);
+  m.zoom = { start, end: start + span };
+  return m;
+}
+
+/** Append one point to every dataset, for real-time updates. */
+export function appendChartPoint(m: ChartModel, label: string, values: number[]): ChartModel {
+  m.labels.push(label);
+  m.datasets.forEach((ds, i) => { ds.data.push(values[i] ?? 0); });
+  return m;
 }
 
 function maxAbs(values: number[]): number {
@@ -73,10 +163,10 @@ export const chartModule: ModuleDescriptor = {
   capabilities: ["render:html", "measure:intrinsic", "a11y:aria", "a11y:screenreader"],
   supportedBackends: ["html"],
   parse(input: unknown, options?: unknown): ChartModel {
-    const opts = (options ?? {}) as { type?: ChartType; width?: number; height?: number; title?: string; xAxisLabel?: string; yAxisLabel?: string; donutRatio?: number; legendPosition?: "top" | "bottom" | "left" | "right"; stacked?: boolean; responsive?: boolean };
+    const opts = (options ?? {}) as { type?: ChartType; width?: number; height?: number; title?: string; xAxisLabel?: string; yAxisLabel?: string; donutRatio?: number; legendPosition?: "top" | "bottom" | "left" | "right"; stacked?: boolean; responsive?: boolean; scale?: "linear" | "logarithmic"; zoom?: { start: number; end: number }; maxPoints?: number; bins?: number };
     const raw = (input ?? {}) as { labels?: string[]; datasets?: ChartDataset[] };
     const type = opts.type ?? "bar";
-    if (!["line", "bar", "bar-horizontal", "area", "scatter", "pie", "doughnut", "radar", "bubble", "polarArea", "mixed"].includes(type)) {
+    if (!CHART_TYPES.includes(type)) {
       throw new TypeError(`Unknown chart type: ${type}`);
     }
     const labels = [...(raw.labels ?? [])];
@@ -85,6 +175,8 @@ export const chartModule: ModuleDescriptor = {
       data: [...(d.data ?? [])],
       color: d.color ?? resolveColor(i),
       type: d.type ?? (type === "mixed" ? "bar" : type),
+      ...(d.ohlc ? { ohlc: d.ohlc.map(r => [...r] as [number, number, number, number]) } : {}),
+      ...(d.samples ? { samples: d.samples.map(s => [...s]) } : {}),
     }));
     if (datasets.some(ds => ds.data.some(value => !Number.isFinite(value)))) {
       throw new TypeError("Chart datasets must contain only finite numbers");
@@ -111,6 +203,10 @@ export const chartModule: ModuleDescriptor = {
       ...(opts.legendPosition !== undefined ? { legendPosition: opts.legendPosition } : {}),
       ...(opts.stacked !== undefined ? { stacked: opts.stacked } : {}),
       ...(opts.responsive !== undefined ? { responsive: opts.responsive } : {}),
+      ...(opts.scale !== undefined ? { scale: opts.scale } : {}),
+      ...(opts.zoom !== undefined ? { zoom: { ...opts.zoom } } : {}),
+      ...(opts.maxPoints !== undefined ? { maxPoints: opts.maxPoints } : {}),
+      ...(opts.bins !== undefined ? { bins: opts.bins } : {}),
       width: positiveDimension(opts.width, 400),
       height: positiveDimension(opts.height, 300),
     };
@@ -135,8 +231,29 @@ export const chartModule: ModuleDescriptor = {
   },
 };
 
-function drawChart(m: ChartModel): HTMLDivElement {
-    const container = document.createElement("div");
+/** Apply the zoom window and downsampling to produce the rendered view. */
+function viewModel(source: ChartModel): ChartModel {
+  const maxPoints = source.maxPoints ?? 2000;
+  const zoom = source.zoom ?? { start: 0, end: 1 };
+  const count = Math.max(source.labels.length, ...source.datasets.map(d => Math.max(d.data.length, d.ohlc?.length ?? 0)), 1);
+  const from = Math.max(0, Math.floor(zoom.start * count));
+  const to = Math.min(count, Math.max(from + 1, Math.ceil(zoom.end * count)));
+  const datasets = source.datasets.map(ds => {
+    const data = ds.data.slice(from, to);
+    return {
+      ...ds,
+      data: data.length > maxPoints ? downsample(data, maxPoints) : data,
+      ...(ds.ohlc ? { ohlc: ds.ohlc.slice(from, to) } : {}),
+      ...(ds.samples ? { samples: ds.samples.slice(from, to) } : {}),
+    };
+  });
+  return { ...source, labels: source.labels.slice(from, to), datasets };
+}
+
+function drawChart(source: ChartModel, into?: HTMLDivElement): HTMLDivElement {
+    const m = viewModel(source);
+    const container = into ?? document.createElement("div");
+    container.innerHTML = "";
     container.className = "mini-chart";
     if (m.responsive) {
       container.style.width = "100%";
@@ -193,14 +310,16 @@ function drawChart(m: ChartModel): HTMLDivElement {
       }
     }
     const magnitude = Math.max(Math.abs(minVal), maxVal) || 1;
+    const logScale = m.scale === "logarithmic";
+    const toScale = (value: number): number => (logScale ? Math.log10(Math.max(value, 1e-9)) : value / magnitude);
     // Normalize before summing or subtracting to avoid overflow with large finite values.
-    let min = minVal / magnitude;
-    let max = maxVal / magnitude;
+    let min = toScale(minVal);
+    let max = toScale(maxVal);
     if (m.stacked && (m.type === "bar" || m.type === "bar-horizontal")) {
       for (let i = 0; i < categoryCount; i++) {
         let negative = 0, positive = 0;
         for (const ds of m.datasets) {
-          const value = (ds.data[i] ?? 0) / magnitude;
+          const value = toScale(ds.data[i] ?? 0);
           if (value < 0) negative += value;
           else positive += value;
         }
@@ -213,7 +332,9 @@ function drawChart(m: ChartModel): HTMLDivElement {
     const yFor = (value: number) => padding.top + (1 - fraction(value)) * plotH;
     const xFor = (value: number) => padding.left + fraction(value) * plotW;
 
-    if (["bar", "bar-horizontal", "line", "area", "mixed", "scatter", "bubble"].includes(m.type)) {
+    if (["candlestick", "heatmap", "boxplot", "histogram"].includes(m.type)) {
+      drawSpecialChart(m, svg, padding, plotW, plotH);
+    } else if (["bar", "bar-horizontal", "line", "area", "mixed", "scatter", "bubble"].includes(m.type)) {
       const horizontal = m.type === "bar-horizontal";
       const groupSize = (horizontal ? plotH : plotW) / categoryCount;
       const center = (i: number) => (horizontal ? padding.top : padding.left) + groupSize * (i + 0.5);
@@ -248,7 +369,7 @@ function drawChart(m: ChartModel): HTMLDivElement {
       for (let i = 0; i <= ticks; i++) {
         const value = min + (max - min) * i / ticks;
         const position = horizontal ? xFor(value) : yFor(value);
-        const tick = value * magnitude;
+        const tick = logScale ? Math.pow(10, value) : value * magnitude;
         const tickLabel = Number.isFinite(tick) ? Number(tick.toPrecision(4)).toString() : `${value.toPrecision(3)} × ${magnitude.toExponential(2)}`;
         if (horizontal) {
           line(position, padding.top, position, padding.top + plotH, "var(--mini-chart-grid)");
@@ -261,8 +382,10 @@ function drawChart(m: ChartModel): HTMLDivElement {
       line(padding.left, padding.top, padding.left, padding.top + plotH, "currentColor");
       line(padding.left, padding.top + plotH, padding.left + plotW, padding.top + plotH, "currentColor");
       // Show zero explicitly for signed bars, lines and areas.
-      if (horizontal) line(xFor(0), padding.top, xFor(0), padding.top + plotH, "currentColor");
-      else line(padding.left, yFor(0), padding.left + plotW, yFor(0), "currentColor");
+      if (!logScale) {
+        if (horizontal) line(xFor(0), padding.top, xFor(0), padding.top + plotH, "currentColor");
+        else line(padding.left, yFor(0), padding.left + plotW, yFor(0), "currentColor");
+      }
 
       if (m.xAxisLabel) label(m.xAxisLabel, padding.left + plotW / 2, m.height - 5, "middle", 11);
       if (m.yAxisLabel) {
@@ -279,7 +402,7 @@ function drawChart(m: ChartModel): HTMLDivElement {
       // Render the bars behind lines and areas so both remain visible in mixed charts.
       barDatasets.forEach((ds, di) => {
         ds.data.forEach((val, i) => {
-          const value = val / magnitude;
+          const value = toScale(val);
           const totals = value < 0 ? negativeTotals : positiveTotals;
           const start = stacked ? (totals[i] ?? 0) : 0;
           const end = start + value;
@@ -302,7 +425,7 @@ function drawChart(m: ChartModel): HTMLDivElement {
         const kind = m.type === "mixed" ? ds.type : m.type;
         if (kind === "line" || kind === "area") {
           if (!ds.data.length) return;
-          const points = ds.data.map((val, i) => `${center(i)},${yFor(val / magnitude)}`).join(" ");
+          const points = ds.data.map((val, i) => `${center(i)},${yFor(toScale(val))}`).join(" ");
           if (kind === "area") {
             const area = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
             area.setAttribute("points", `${center(0)},${yFor(0)} ${points} ${center(ds.data.length - 1)},${yFor(0)}`);
@@ -319,7 +442,7 @@ function drawChart(m: ChartModel): HTMLDivElement {
           if (ds.data.length === 1) {
             const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
             dot.setAttribute("cx", String(center(0)));
-            dot.setAttribute("cy", String(yFor(ds.data[0]! / magnitude)));
+            dot.setAttribute("cy", String(yFor(toScale(ds.data[0]!))));
             dot.setAttribute("r", "3");
             dot.setAttribute("fill", ds.color ?? resolveColor(di));
             svg.appendChild(dot);
@@ -328,7 +451,7 @@ function drawChart(m: ChartModel): HTMLDivElement {
           ds.data.forEach((val, i) => {
             const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
             circle.setAttribute("cx", String(center(i)));
-            circle.setAttribute("cy", String(yFor(val / magnitude)));
+            circle.setAttribute("cy", String(yFor(toScale(val))));
             // Bound bubble radii to the available plot rather than exceeding the SVG.
             const r = kind === "bubble" ? Math.min(4 + Math.abs(val) * 2, Math.min(plotH, groupSize) / 2) : 4;
             circle.setAttribute("r", String(r));
@@ -372,7 +495,7 @@ function drawChart(m: ChartModel): HTMLDivElement {
       m.datasets.forEach((ds, di) => {
         const points = ds.data.map((val, i) => {
           const angle = (i / n) * Math.PI * 2 - Math.PI / 2;
-          const rr = fraction(val / magnitude) * r;
+          const rr = fraction(toScale(val)) * r;
           return `${cx + rr * Math.cos(angle)},${cy + rr * Math.sin(angle)}`;
         }).join(" ");
         const polygon = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
@@ -492,7 +615,115 @@ function drawChart(m: ChartModel): HTMLDivElement {
     });
 
     container.appendChild(svg);
+
+    // Wheel zooms and horizontal drag pans the category window.
+    if (["bar", "bar-horizontal", "line", "area", "mixed", "scatter", "bubble", "candlestick", "boxplot"].includes(m.type)) {
+      container.addEventListener("wheel", (ev) => {
+        ev.preventDefault();
+        const rect = svg.getBoundingClientRect();
+        const rel = (ev.clientX - rect.left - padding.left) / Math.max(1, plotW);
+        zoomChart(source, ev.deltaY < 0 ? 0.8 : 1.25, Math.min(1, Math.max(0, rel)));
+        drawChart(source, container);
+      }, { passive: false });
+      let dragX: number | null = null;
+      container.addEventListener("pointerdown", (ev) => { dragX = ev.clientX; });
+      container.addEventListener("pointerup", () => { dragX = null; });
+      container.addEventListener("pointermove", (ev) => {
+        if (dragX === null) return;
+        const delta = (dragX - ev.clientX) / Math.max(1, plotW);
+        if (Math.abs(delta) < 0.001) return;
+        dragX = ev.clientX;
+        panChart(source, delta);
+        drawChart(source, container);
+      });
+    }
     return container;
+}
+
+/** Candlestick, heatmap, box plot and histogram renderers. */
+function drawSpecialChart(m: ChartModel, svg: SVGSVGElement, padding: { top: number; right: number; bottom: number; left: number }, plotW: number, plotH: number): void {
+  const el = (name: string, attrs: Record<string, string>, text?: string): void => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text !== undefined) node.textContent = text;
+    svg.appendChild(node);
+  };
+  const categories = Math.max(m.labels.length, ...m.datasets.map(d => Math.max(d.data.length, d.ohlc?.length ?? 0, d.samples?.length ?? 0)), 1);
+  const groupW = plotW / categories;
+
+  if (m.type === "candlestick") {
+    const rows = m.datasets[0]?.ohlc ?? [];
+    const min = Math.min(...rows.map(r => r[2]!), 0);
+    const max = Math.max(...rows.map(r => r[1]!), 1);
+    const yFor = (v: number) => padding.top + (1 - (v - min) / (max - min || 1)) * plotH;
+    rows.forEach(([open, high, low, close], i) => {
+      const cx = padding.left + groupW * (i + 0.5);
+      const w = Math.max(2, groupW * 0.5);
+      el("line", { x1: String(cx), y1: String(yFor(high)), x2: String(cx), y2: String(yFor(low)), stroke: "currentColor", "stroke-width": "1" });
+      el("rect", {
+        x: String(cx - w / 2), y: String(Math.min(yFor(open), yFor(close))),
+        width: String(w), height: String(Math.max(1, Math.abs(yFor(close) - yFor(open)))),
+        fill: close >= open ? "#59a14f" : "#e15759", "data-value": `${open}/${high}/${low}/${close}`,
+      });
+      if (m.labels[i]) el("text", { x: String(cx), y: String(padding.top + plotH + 15), "text-anchor": "middle", "font-size": "10", fill: "currentColor" }, m.labels[i]);
+    });
+    return;
+  }
+
+  if (m.type === "heatmap") {
+    const values = m.datasets.flatMap(d => d.data);
+    const min = Math.min(...values, 0);
+    const max = Math.max(...values, 1);
+    const rowH = plotH / Math.max(1, m.datasets.length);
+    m.datasets.forEach((ds, ri) => {
+      ds.data.forEach((v, ci) => {
+        const t = (v - min) / (max - min || 1);
+        el("rect", {
+          x: String(padding.left + groupW * ci), y: String(padding.top + rowH * ri),
+          width: String(groupW), height: String(rowH),
+          fill: ds.color ?? resolveColor(0), "fill-opacity": (0.15 + 0.85 * t).toFixed(3),
+          "data-value": String(v),
+        });
+      });
+      el("text", { x: String(padding.left - 5), y: String(padding.top + rowH * (ri + 0.5) + 4), "text-anchor": "end", "font-size": "10", fill: "currentColor" }, ds.label);
+    });
+    m.labels.forEach((text, i) => el("text", { x: String(padding.left + groupW * (i + 0.5)), y: String(padding.top + plotH + 15), "text-anchor": "middle", "font-size": "10", fill: "currentColor" }, text));
+    return;
+  }
+
+  if (m.type === "boxplot") {
+    const groups = m.datasets[0]?.samples ?? m.datasets.map(d => d.data);
+    const stats = groups.map(g => quartiles(g));
+    const min = Math.min(...stats.map(s => s[0]), 0);
+    const max = Math.max(...stats.map(s => s[4]), 1);
+    const yFor = (v: number) => padding.top + (1 - (v - min) / (max - min || 1)) * plotH;
+    stats.forEach(([lo, q1, med, q3, hi], i) => {
+      const cx = padding.left + groupW * (i + 0.5);
+      const w = Math.max(4, groupW * 0.5);
+      el("line", { x1: String(cx), y1: String(yFor(hi)), x2: String(cx), y2: String(yFor(lo)), stroke: "currentColor", "stroke-width": "1" });
+      el("line", { x1: String(cx - w / 4), y1: String(yFor(hi)), x2: String(cx + w / 4), y2: String(yFor(hi)), stroke: "currentColor", "stroke-width": "1" });
+      el("line", { x1: String(cx - w / 4), y1: String(yFor(lo)), x2: String(cx + w / 4), y2: String(yFor(lo)), stroke: "currentColor", "stroke-width": "1" });
+      el("rect", { x: String(cx - w / 2), y: String(yFor(q3)), width: String(w), height: String(Math.max(1, yFor(q1) - yFor(q3))), fill: "none", stroke: "currentColor", "stroke-width": "1.5", "data-value": `${lo}/${q1}/${med}/${q3}/${hi}` });
+      el("line", { x1: String(cx - w / 2), y1: String(yFor(med)), x2: String(cx + w / 2), y2: String(yFor(med)), stroke: "currentColor", "stroke-width": "2" });
+      if (m.labels[i]) el("text", { x: String(cx), y: String(padding.top + plotH + 15), "text-anchor": "middle", "font-size": "10", fill: "currentColor" }, m.labels[i]);
+    });
+    return;
+  }
+
+  // histogram
+  const values = m.datasets[0]?.samples?.[0] ?? m.datasets[0]?.data ?? [];
+  const bins = histogramBins(values, m.bins ?? 10);
+  const maxCount = Math.max(1, ...bins.map(b => b.count));
+  bins.forEach((bin, i) => {
+    const w = plotW / Math.max(1, bins.length);
+    const h = (bin.count / maxCount) * plotH;
+    el("rect", {
+      x: String(padding.left + w * i + 1), y: String(padding.top + plotH - h),
+      width: String(Math.max(1, w - 2)), height: String(h),
+      fill: m.datasets[0]?.color ?? resolveColor(0), "data-value": String(bin.count),
+    });
+    el("text", { x: String(padding.left + w * (i + 0.5)), y: String(padding.top + plotH + 15), "text-anchor": "middle", "font-size": "9", fill: "currentColor" }, bin.from.toPrecision(2));
+  });
 }
 
 register(chartModule);
