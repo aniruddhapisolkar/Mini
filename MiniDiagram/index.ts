@@ -334,9 +334,6 @@ export function parseSequenceDiagram(source: string): DiagramModel {
     m = line.match(/^activate\s+(\S+)/i); if (m) { ensureP(m[1]!); continue; }
     m = line.match(/^deactivate\s+(\S+)/i); if (m) { continue; }
   }
-  if (participants.length === 0 && messages.length > 0) {
-    // derive from messages
-  }
   return { kind: "diagram", version: 1, diagramType: "sequence", direction: "TD", nodes: [], edges: [], subgraphs: [], sequence: { participants, messages } } as DiagramModel;
 }
 

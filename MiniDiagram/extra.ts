@@ -489,7 +489,7 @@ function renderGit(data: any): string {
   return out.join("");
 }
 
-function renderColumns(columns: Array<{ title: string; items: string[] }>, title?: string, extra?: (item: string, x: number, y: number) => string): string {
+function renderColumns(columns: Array<{ title: string; items: string[] }>, title?: string): string {
   const colW = 170;
   const gap = 20;
   const W = Math.max(320, columns.length * (colW + gap) + gap);
@@ -505,7 +505,7 @@ function renderColumns(columns: Array<{ title: string; items: string[] }>, title
     col.items.forEach((item, ri) => {
       const y = 66 + ri * 42;
       out.push(`<rect x="${x + 8}" y="${y}" width="${colW - 16}" height="32" rx="4" fill="none" stroke="currentColor" stroke-width="1"/>`);
-      out.push(extra ? extra(item, x + colW / 2, y + 20) : text(x + colW / 2, y + 20, item, 11));
+      out.push(text(x + colW / 2, y + 20, item, 11));
     });
   });
   out.push("</svg>");
