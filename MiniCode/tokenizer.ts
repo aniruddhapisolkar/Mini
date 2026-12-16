@@ -419,8 +419,6 @@ function getCombinedRegex(grammar: LanguageGrammar): RegExp | null {
   return combined;
 }
 
-interface ScanResult { tokens: CodeToken[]; checkpoints: Map<number, TokenizeCheckpoint> }
-
 /** Scan `source` from a token boundary, optionally reusing already emitted tokens. */
 function scan(
   source: string,
@@ -430,17 +428,10 @@ function scan(
   startLine = 0,
   startColumn = 0,
   initial: CodeToken[] = [],
-): ScanResult {
+): CodeToken[] {
   const tokens = initial;
-  const checkpoints = new Map<number, TokenizeCheckpoint>();
   let line = startLine;
   let column = startColumn;
-  checkpoints.set(line, { offset: startOffset, line, column, tokenCount: tokens.length });
-  const mark = (offset: number) => {
-    if (offset === 0 || source.charAt(offset - 1) === "\n") {
-      checkpoints.set(line, { offset, line, column, tokenCount: tokens.length });
-    }
-  };
   // Match across the source so multi-line grammar rules work, then split tokens
   // at newline boundaries for the renderer and source positions.
   const emit = (text: string, scope: TokenScope) => {
@@ -460,14 +451,13 @@ function scan(
   };
   if (!combined) {
     emit(source.slice(startOffset), "plain");
-    return { tokens, checkpoints };
+    return tokens;
   }
   combined.lastIndex = startOffset;
   let last = startOffset;
   let m: RegExpExecArray | null;
   while ((m = combined.exec(source)) !== null) {
     if (m.index > last) emit(source.slice(last, m.index), "plain");
-    mark(m.index);
     last = m.index;
     if (m[0].length === 0) { combined.lastIndex++; continue; }
     let scope: TokenScope = "plain";
@@ -479,10 +469,9 @@ function scan(
     }
     emit(m[0], scope);
     last += m[0].length;
-    mark(last);
   }
   emit(source.slice(last), "plain");
-  return { tokens, checkpoints };
+  return tokens;
 }
 
 // ---------- embedded languages ----------
@@ -509,7 +498,16 @@ function findEmbeddedRegions(source: string, host: string): EmbeddedRegion[] {
     const style = /<style\b[^>]*>([\s\S]*?)<\/style>/dgi;
     while ((m = style.exec(source)) !== null) push(m, 1, "css");
   }
-  return out;
+  out.sort((a, b) => a.start - b.start);
+  // Keep non-overlapping regions in source order; nested matches are covered by the outer one.
+  const ordered: EmbeddedRegion[] = [];
+  let end = 0;
+  for (const region of out) {
+    if (region.start < end) continue;
+    ordered.push(region);
+    end = region.end;
+  }
+  return ordered;
 }
 
 function applyEmbedded(source: string, host: string, tokens: CodeToken[], depth = 0): CodeToken[] {
@@ -548,7 +546,7 @@ export interface TokenizeOptions {
 
 export function tokenize(source: string, language: string, options?: TokenizeOptions, depth = 0): CodeToken[] {
   const grammar = getGrammar(language);
-  const { tokens } = scan(source, grammar, getCombinedRegex(grammar));
+  const tokens = scan(source, grammar, getCombinedRegex(grammar));
   const embedded = applyEmbedded(source, grammar.id, tokens, depth);
   return options?.annotate ? embedded.map(t => { const a = options.annotate!(t); return a ? { ...t, annotation: a } : t; }) : embedded;
 }
@@ -572,15 +570,29 @@ export function tokenizeIncremental(
     while (changed < prevLines.length && changed < nextLines.length && prevLines[changed] === nextLines[changed]) changed++;
     for (let j = changed; j >= 0 && !resume; j--) resume = previous.checkpoints.get(j);
   }
-  const result = resume
+  const scanned = resume
     ? scan(source, grammar, combined, resume.offset, resume.line, resume.column, previous!.tokens.slice(0, resume.tokenCount))
     : scan(source, grammar, combined);
-  const tokens = applyEmbedded(source, grammar.id, result.tokens);
+  const tokens = applyEmbedded(source, grammar.id, scanned);
   return {
     tokens,
-    state: { language: grammar.id, source, tokens, checkpoints: result.checkpoints },
+    state: { language: grammar.id, source, tokens, checkpoints: tokenCheckpoints(tokens, source) },
     reusedLines: resume?.line ?? 0,
   };
+}
+
+/** Checkpoints in the final token list, after embedded-language replacement. */
+function tokenCheckpoints(tokens: CodeToken[], source: string): Map<number, TokenizeCheckpoint> {
+  const checkpoints = new Map<number, TokenizeCheckpoint>();
+  const lineStarts = [0];
+  for (let i = 0; i < source.length; i++) if (source[i] === "\n") lineStarts.push(i + 1);
+  let ti = 0;
+  for (let line = 0; line < lineStarts.length; line++) {
+    const offset = lineStarts[line]!;
+    while (ti < tokens.length && (lineStarts[tokens[ti]!.line] ?? 0) + tokens[ti]!.column < offset) ti++;
+    checkpoints.set(line, { offset, line, column: 0, tokenCount: ti });
+  }
+  return checkpoints;
 }
 
 // ---------- folding ----------

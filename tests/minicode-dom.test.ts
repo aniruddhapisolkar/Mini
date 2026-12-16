@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { JSDOM } from "jsdom";
 import { codeModule, createCodeStream } from "../MiniCode/index.js";
-import { tokenizeIncremental, computeFoldRanges } from "../MiniCode/tokenizer.js";
+import { tokenize, tokenizeIncremental, computeFoldRanges } from "../MiniCode/tokenizer.js";
 
 beforeAll(() => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>");
@@ -93,6 +93,22 @@ describe("MiniCode DOM features", () => {
     const second = tokenizeIncremental(edited, "javascript", first.state);
     expect(second.tokens).toEqual(tokenizeIncremental(edited, "javascript").tokens);
     expect(second.reusedLines).toBeGreaterThan(0);
+  });
+
+  it("keeps embedded languages in source order", () => {
+    const src = "<style>a{color:red}</style>\n<script>const x = 1;</script>";
+    const tokens = tokenize(src, "html");
+    expect(tokens.map(t => t.text).join("")).toBe(src);
+    expect(tokens.find(t => t.text === "color")?.scope).toBe("property");
+    expect(tokens.find(t => t.text === "const")?.scope).toBe("keyword");
+  });
+
+  it("incrementally tokenizes embedded languages without losing tokens", () => {
+    const src = "<script>const a = 1;</script>\n<div>hello</div>\n<p>world</p>";
+    const first = tokenizeIncremental(src, "html");
+    for (const edited of [src.replace("world", "earth"), `${src}\nmore`]) {
+      expect(tokenizeIncremental(edited, "html", first.state).tokens).toEqual(tokenize(edited, "html"));
+    }
   });
 
   it("computes fold ranges for braces and indentation", () => {
