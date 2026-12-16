@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { parseMarkdown } from "../MiniText/parser";
-import { renderDocument, registerCodeHighlighter } from "../MiniText/render";
-import { highlightCode } from "../MiniCode/highlight";
+import { parseMarkdown, parseBlocks, renderDocument, registerCodeHighlighter } from "../MiniText/index.js";
+import { highlightCode } from "../MiniCode/index.js";
 
 // Mirrors the composition root: MiniCode provides the fenced-code highlighter.
 registerCodeHighlighter(highlightCode);
@@ -9,6 +8,7 @@ registerCodeHighlighter(highlightCode);
 describe("MiniText parser", () => {
   it("parses ATX headings", () => {
     const doc = parseMarkdown("# Hello\n## World");
+    expect(parseBlocks("# Hello\n## World")).toEqual(doc);
     expect(doc.children.length).toBe(2);
     expect(doc.children[0].type).toBe("heading");
     expect((doc.children[0] as any).level).toBe(1);

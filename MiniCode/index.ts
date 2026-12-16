@@ -271,4 +271,5 @@ export default codeModule;
 export { tokenize, tokenizeIncremental, computeFoldRanges, getGrammar, listLanguages } from "./tokenizer.js";
 export type { CodeModel, CodeToken, LanguageGrammar, Theme } from "./types.js";
 export { getTheme, themes, themeToCss } from "./themes.js";
+export { highlightCode } from "./highlight.js";
 export { codeModule as miniCode };

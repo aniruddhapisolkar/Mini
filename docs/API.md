@@ -43,7 +43,6 @@ const ctx = {
 | `renderDocument(doc, opts)`, `renderBlocks` | HTML output |
 | `registerCodeHighlighter(fn \| null)` | Highlighter for fenced code (MiniCode provides one) |
 | `createTextStream(container, opts)` | Streaming render |
-| `encodeUrl(url)` | CommonMark URL percent-encoding |
 
 `ParseOptions`: `gfm`, `footnotes`, `callouts`, `extensions` (all default `true`).
 `RenderOptions`: `sanitize` (default `true`), `typography`, `highlight`.
