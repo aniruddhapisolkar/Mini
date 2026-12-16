@@ -69,6 +69,17 @@ describe("MiniTable features", () => {
     expect((model as any).rows.length).toBe(3);
   });
 
+  it("round-trips quoted CSV cells containing newlines, commas and quotes", () => {
+    const columns = [{ id: "note", header: "Name,\nNote" }];
+    const notes = ['first\r\n\r\nsecond, "quoted"', 'a\rb', ''];
+    const rows = notes.map((note, i) => ({ id: String(i), cells: { note } }));
+    const csv = toCSV(columns, rows);
+    expect(fromCSV(csv, columns).rows.map(row => row.cells.note)).toEqual(notes);
+    const imported = fromCSV(csv);
+    expect(imported.columns[0]?.header).toBe(columns[0]!.header);
+    expect(imported.rows.map(row => row.cells[columns[0]!.header])).toEqual(notes);
+  });
+
   it("imports and exports CSV and JSON", () => {
     const { model } = render(data);
     const csv = toCSV((model as any).columns, (model as any).rows);

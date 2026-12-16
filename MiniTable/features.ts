@@ -39,13 +39,14 @@ function cellText(value: unknown): string {
 }
 
 function csvEscape(value: string): string {
-  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+  return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
 }
 
 /** Export the visible columns and all rows as CSV. */
 export function toCSV(columns: TableColumnLike[], rows: TableRowLike[]): string {
-  const header = columns.map(c => csvEscape(c.header)).join(",");
-  const body = rows.map(row => columns.map(c => csvEscape(cellText(row.cells[c.id]))).join(","));
+  const record = (values: string[]) => values.length === 1 && values[0] === "" ? '""' : values.map(csvEscape).join(",");
+  const header = record(columns.map(c => c.header));
+  const body = rows.map(row => record(columns.map(c => cellText(row.cells[c.id]))));
   return [header, ...body].join("\n");
 }
 
@@ -54,39 +55,44 @@ export function toJSON(columns: TableColumnLike[], rows: TableRowLike[]): string
   return JSON.stringify({ columns, rows }, null, 2);
 }
 
-function parseCsvLine(line: string): string[] {
-  const out: string[] = [];
+function parseCsvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let row: string[] = [];
   let cur = "";
   let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i]!;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
     if (quoted) {
       if (c === '"') {
-        if (line[i + 1] === '"') { cur += '"'; i++; }
+        if (text[i + 1] === '"') { cur += '"'; i++; }
         else quoted = false;
       } else cur += c;
-      continue;
-    }
-    if (c === '"') { quoted = true; continue; }
-    if (c === ",") { out.push(cur); cur = ""; continue; }
-    cur += c;
+    } else if (c === '"') {
+      quoted = true;
+    } else if (c === ",") {
+      row.push(cur);
+      cur = "";
+    } else if (c === "\r" || c === "\n") {
+      if (i > start) records.push([...row, cur]);
+      if (c === "\r" && text[i + 1] === "\n") i++;
+      start = i + 1;
+      row = [];
+      cur = "";
+    } else cur += c;
   }
-  out.push(cur);
-  return out;
+  if (start < text.length) records.push([...row, cur]);
+  return records;
 }
 
-/** Import CSV text; the first line is the header unless `columns` is given. */
+/** Import CSV text; the first record is the header unless `columns` is given. */
 export function fromCSV(text: string, columns?: TableColumnLike[]): { columns: TableColumnLike[]; rows: TableRowLike[] } {
-  const lines = text.split(/\r?\n/).filter(l => l.length > 0);
-  const header = columns ?? (lines[0] ? parseCsvLine(lines[0]).map(h => ({ id: h, header: h })) : []);
-  let body = columns ? lines : lines.slice(1);
-  // With explicit columns, drop the header line when it repeats those headers.
-  if (columns && lines[0]) {
-    const first = parseCsvLine(lines[0]);
-    if (first.length === columns.length && first.every((v, i) => v === columns[i]!.header)) body = lines.slice(1);
-  }
-  const rows = body.map((line, i) => {
-    const values = parseCsvLine(line);
+  const records = parseCsvRecords(text);
+  const first = records[0] ?? [];
+  const header = columns ?? first.map(h => ({ id: h, header: h }));
+  // With explicit columns, drop the first record when it repeats those headers.
+  const hasHeader = !columns || (first.length === columns.length && first.every((v, i) => v === columns[i]!.header));
+  const rows = (hasHeader ? records.slice(1) : records).map((values, i) => {
     const cells: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
     header.forEach((col, ci) => { cells[col.id] = values[ci] ?? ""; });
     return { id: `row-${i}`, cells };
