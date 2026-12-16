@@ -1,7 +1,7 @@
 // MiniDiagram — module (Alice). Mermaid-compatible flowchart + basic layered layout + SVG.
 
 import type {
-  ModuleKind, MeasureConstraints, MeasureResult, Size, RenderHandle,
+  MeasureConstraints, MeasureResult, RenderHandle,
 } from "../MiniRender/core/types.js";
 import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
@@ -652,7 +652,7 @@ export const diagramModule: ModuleDescriptor = {
     };
     return { handle, node };
   },
-  measure(model: SemanticModel, _ctx: RenderContext, constraints?: MeasureConstraints): MeasureResult {
+  measure(model: SemanticModel, _ctx: RenderContext, _constraints?: MeasureConstraints): MeasureResult {
     const m = model as DiagramModel;
     if ((m as any).extra) {
       const svg = renderExtraSVG(m as any);
@@ -660,15 +660,7 @@ export const diagramModule: ModuleDescriptor = {
       const h = Number(/height="(\d+)"/.exec(svg)?.[1] ?? 200);
       return { intrinsic: { width: w, height: h }, min: { width: 120, height: 60 }, bbox: { x: 0, y: 0, width: w, height: h } };
     }
-    if (m.diagramType === "class") {
-      layout(m);
-      let maxX = 0, maxY = 0;
-      for (const n of m.nodes) { maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); }
-      const w = Math.max(200, maxX + 40);
-      const h = Math.max(120, maxY + 40);
-      return { intrinsic: { width: w, height: h }, min: { width: 120, height: 60 }, bbox: { x: 0, y: 0, width: w, height: h } };
-    }
-    if (m.diagramType === "er") {
+    if (m.diagramType === "class" || m.diagramType === "er") {
       layout(m);
       let maxX = 0, maxY = 0;
       for (const n of m.nodes) { maxX = Math.max(maxX, n.x + n.w); maxY = Math.max(maxY, n.y + n.h); }
@@ -678,7 +670,6 @@ export const diagramModule: ModuleDescriptor = {
     }
     if (m.diagramType === "gantt") {
       const tasks = (m as any).gantt?.tasks ?? [];
-      const total = Math.max(...tasks.map((t: any) => t.start + t.duration), 1);
       const w = 120 + 400 + 20;
       const h = 40 + tasks.length * 24 + 20;
       return { intrinsic: { width: w, height: h }, min: { width: 200, height: 60 }, bbox: { x: 0, y: 0, width: w, height: h } };

@@ -5,7 +5,7 @@ import type {
 } from "../MiniRender/core/interfaces.js";
 import type { RenderHandle, MeasureConstraints, MeasureResult } from "../MiniRender/core/types.js";
 import { register } from "../MiniRender/core/registry.js";
-import { parseMarkdown, parseInlines } from "./parser.js";
+import { parseMarkdown } from "./parser.js";
 import type { TextDocument } from "./types.js";
 import { renderDocument } from "./render.js";
 

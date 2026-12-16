@@ -5,10 +5,10 @@ export type ParseNodeType =
   | "punct" | "inner" | "genfrac" | "sqrt" | "supsub" | "accent" | "overline"
   | "underline" | "phantom" | "sizing" | "styling" | "spacing" | "kern"
   | "group" | "environment" | "delim" | "left" | "right" | "middle" | "leftright" | "color" | "href"
-  | "boxed" | "fcolorbox" | "colorbox" | "sout" | "rule" | "vcenter" | "smash" | "raisebox" | "hbox" | "tag" | "colorbox" | "includegraphics"
+  | "boxed" | "fcolorbox" | "colorbox" | "sout" | "rule" | "vcenter" | "smash" | "raisebox" | "hbox" | "tag" | "includegraphics"
   | "macro" | "cr" | "binom" | "overbrace" | "underbrace" | "not" | "cancel"
   | "operatorname" | "textop" | "array" | "matrix" | "cases" | "aligned"
-  | "stack" | "lap" | "reflectbox" | "includegraphics" | "html" | "mathchoice" | "macroparam" | "enclose"
+  | "stack" | "lap" | "reflectbox" | "html" | "mathchoice" | "macroparam" | "enclose"
   | "multicolumn" | "multirow" | "label" | "ref" | "sideset" | "cd" | "cdArrow";
 
 export interface ParseNode {

@@ -31,8 +31,6 @@ const punct = (): Rule => ["punctuation", /[{}()[\];,.:]/];
 const typeish = (): Rule => ["type", /\b[A-Z][A-Za-z0-9_]*\b/];
 const decorator = (): Rule => ["meta", /@[A-Za-z_][\w.]*/];
 const macro = (): Rule => ["macro", /^\s*#[A-Za-z_][\w]*/m];
-const annotation = (): Rule => ["meta", /@[A-Za-z_][\w.]*/];
-const label = (): Rule => ["symbol", /^\s*[A-Za-z_][\w]*:/m];
 const shebang = (): Rule => ["meta", /^#![^\n]*/];
 
 interface ClikeOpts {

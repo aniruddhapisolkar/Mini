@@ -1,8 +1,7 @@
 // MiniRender — SVG backend (Phase 1, Cortana)
 
 import type { Backend, RenderContext, RenderNode } from "../core/interfaces.js";
-import type { RenderTarget } from "../core/types.js";
-import type { BackendId, Capability, FontSpec, TextMetrics } from "../core/types.js";
+import type { FontSpec, RenderTarget, TextMetrics } from "../core/types.js";
 
 export const svgBackend: Backend = {
   id: "svg",

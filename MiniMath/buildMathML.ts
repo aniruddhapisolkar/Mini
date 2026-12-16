@@ -1,6 +1,6 @@
 // MiniMath — MathML builder (basic accessibility output)
 
-import type { ParseNode, Expression } from "./nodes.js";
+import type { Expression } from "./nodes.js";
 
 export function buildMathML(expr: Expression, displayMode = false, latex?: string): string {
   const inner = expr.map(n => mmlNode(n)).join("");

@@ -281,10 +281,7 @@ export class Parser {
 
     // begin/end handled separately
     if (name === "begin") {
-      // \begin{env}
-      const envTok = this.peek();
-      // expect group_open
-      // actually begin token already consumed as command; need {env}
+      // The begin command was consumed; read the environment name.
       let envName = "";
       if (this.peek().type === "group_open") {
         this.next();
@@ -794,10 +791,6 @@ export class Parser {
       }
       return this.parseSupSub({ type: "accent", mode: this.mode, label: "underset", base: { type: "group", mode: this.mode, body: b }, bottom: t } as N.ParseNode);
     }
-    if (name === "underleftrightarrow" || name === "overleftharpoon" || name === "overrightharpoon" || name === "overleftarrow" ) {
-      const base = this.parseGroupOrAtom();
-      return this.parseSupSub({ type: "accent", mode: this.mode, label: name, base } as N.ParseNode);
-    }
     if (name === "mathop" || name === "mathbin" || name === "mathrel" || name === "mathopen" || name === "mathclose" || name === "mathpunct" || name === "mathinner" || name === "mathord") {
       const body = this.parseGroupOrAtom();
       const b = Array.isArray(body) ? body : [body];
@@ -867,10 +860,10 @@ export class Parser {
     }
     if (name === "mathchoice") {
       const d = this.parseGroupOrAtom();
-      const t = this.parseGroupOrAtom();
-      const sc = this.parseGroupOrAtom();
-      const scs = this.parseGroupOrAtom();
-      // Default to display style (first)
+      // Consume the other three styles; MiniMath currently renders the first.
+      this.parseGroupOrAtom();
+      this.parseGroupOrAtom();
+      this.parseGroupOrAtom();
       const dd = Array.isArray(d) ? d : [d];
       return this.parseSupSub({ type: "group", mode: this.mode, body: dd } as N.ParseNode);
     }
@@ -887,59 +880,6 @@ export class Parser {
       const b = Array.isArray(body) ? body : [body];
       return this.parseSupSub({ type: "environment", mode: this.mode, envName: "subarray", body: [b] } as N.ParseNode);
     }
-    if (name === "includegraphics") {
-      // handled earlier with trust + option parsing
-      return null;
-    }
-    if (name === "reflectbox") {
-      const body = this.parseGroupOrAtom();
-      return this.parseSupSub({ type: "reflectbox", mode: this.mode, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
-    }
-    if (name === "llap" || name === "rlap" || name === "clap") {
-      const body = this.parseGroupOrAtom();
-      const b = Array.isArray(body) ? body : [body];
-      return this.parseSupSub({ type: "lap", mode: this.mode, side: name[0] as "l" | "r" | "c", body: b } as N.ParseNode);
-    }
-    // \def\name{...} / \newcommand{\name}{...}
-    if (name === "def" || name === "newcommand" || name === "renewcommand" || name === "providecommand") {
-      let cmdName = "";
-      if (name === "def") {
-        // \def\foo#1{...}
-        if (this.peek().type === "command") { cmdName = this.next().value; }
-      } else {
-        if (this.peek().type === "group_open") {
-          this.next();
-          const inner = this.parseExpression();
-          this.expect("group_close");
-          cmdName = inner.map(n => (n as any).text ?? "").join("").replace(/^\\/, "");
-        }
-      }
-      // skip optional arg count [n]
-      if (this.peek().type === "text" && this.peek().value === "[") {
-        this.next();
-        this.parseExpression(new Set(["]"]));
-        if (this.peek().type === "text" && this.peek().value === "]") this.next();
-      }
-      // parse body
-      let body: N.Expression = [];
-      if (this.peek().type === "group_open") {
-        this.next();
-        body = this.parseExpression();
-        this.expect("group_close");
-      }
-      // register macro (naive: store as string)
-      if (cmdName) {
-        if (!this.options.macros) this.options.macros = {};
-        this.options.macros[cmdName] = body.map(n => (n as any).text ?? "").join("");
-      }
-      return null;
-    }
-    if (name === "pod") {
-      const body = this.parseGroupOrAtom();
-      const b = Array.isArray(body) ? body : [body];
-      // render as "( ... )"
-      return this.parseSupSub({ type: "genfrac", mode: this.mode, numerator: b, denominator: [], hasBarLine: false, leftDelim: "(", rightDelim: ")" } as N.ParseNode);
-    }
     if (name === "fcolorbox") {
       let border = "", bg = "";
       if (this.peek().type === "group_open") { this.next(); const i = this.parseExpression(); this.expect("group_close"); border = i.map(n => (n as any).text ?? "").join(""); }
@@ -950,17 +890,6 @@ export class Parser {
     if (name === "sout") {
       const body = this.parseGroupOrAtom();
       return this.parseSupSub({ type: "sout", mode: this.mode, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
-    }
-    if (name === "colorbox") {
-      let color = "";
-      if (this.peek().type === "group_open") {
-        this.next();
-        const inner = this.parseExpression();
-        this.expect("group_close");
-        color = inner.map(n => (n as any).text ?? "").join("");
-      }
-      const body = this.parseGroupOrAtom();
-      return this.parseSupSub({ type: "colorbox", mode: this.mode, color, body: Array.isArray(body) ? body : [body] } as N.ParseNode);
     }
     // \\ce (mhchem-ish basic)
     if (name === "ce" || name === "cee" || name === "pu") {
@@ -1322,7 +1251,6 @@ export class Parser {
       return parseFloat(txt) || 0;
     }
     // read tokens until non-dim
-    let numStr = "";
     const t = this.peek();
     if (t.type === "text" || t.type === "command") {
       // could be \quad etc; just consume one token

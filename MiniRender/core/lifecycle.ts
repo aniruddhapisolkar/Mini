@@ -6,8 +6,8 @@ import type { RenderNode } from "./interfaces.js";
 let handleCounter = 0;
 
 export function createRenderHandle(
-  kind: ModuleKind,
-  root: RenderNode,
+  _kind: ModuleKind,
+  _root: RenderNode,
   updateFn: (input?: unknown, options?: unknown) => void,
   destroyFn: () => void,
   exportFn?: (format: string) => Promise<Blob | string>

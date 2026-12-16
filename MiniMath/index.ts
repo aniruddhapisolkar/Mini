@@ -1,7 +1,7 @@
 // MiniMath — module (Alice). KaTeX-parity typesetting + illustration DSL skeleton.
 
 import type {
-  ModuleKind, MeasureConstraints, MeasureResult, Size, RenderHandle,
+  MeasureConstraints, MeasureResult, RenderHandle,
 } from "../MiniRender/core/types.js";
 import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
@@ -156,7 +156,7 @@ export const mathModule: ModuleDescriptor = {
     };
     return { handle, node };
   },
-  measure(model: SemanticModel, _ctx: RenderContext, constraints?: MeasureConstraints): MeasureResult {
+  measure(model: SemanticModel, _ctx: RenderContext, _constraints?: MeasureConstraints): MeasureResult {
     const m = model as MathModel;
     const latex = m.latex;
     // Font-metric-aware width estimate: sum per-glyph canvas widths when available.
@@ -184,8 +184,6 @@ export const mathModule: ModuleDescriptor = {
       w = Math.max(8, latex.length * 8);
     }
     const h = 16;
-    const avail = constraints?.availableWidth;
-    const width = avail ? Math.min(w, avail) : w;
     return { intrinsic: { width: w, height: h }, min: { width: 8, height: h }, bbox: { x: 0, y: 0, width: w, height: h }, baseline: h * 0.8 };
   },
   dispose(instance) { instance.destroy(); },
@@ -365,7 +363,7 @@ export function createIncrementalMath(container: HTMLElement, options: MathOptio
   let spans: HTMLSpanElement[] = [];
 
   const nodesFor = (latex: string): { nodes: Expression; keys: string[] } | null => {
-    const { expr, error } = parseLatex(latex, options);
+    const { expr } = parseLatex(latex, options);
     if (!expr) return null;
     const nodes = resolveReferences(expr, options.labels);
     return { nodes, keys: nodes.map(n => JSON.stringify(n)) };

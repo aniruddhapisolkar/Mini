@@ -29,14 +29,6 @@ const NUMBERS: [TokenScope, RegExp][] = [
   ["number", /\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b/],
 ];
 
-function keywords(kws: string[]): [TokenScope, RegExp][] {
-  return [["keyword", new RegExp(`\\b(?:${kws.join("|")})\\b`)]];
-}
-function builtins(names: string[]): [TokenScope, RegExp][] {
-  return [["function", new RegExp(`\\b(?:${names.join("|")})\\b`)]];
-}
-
-const JS_KEYWORDS = ["const","let","var","function","return","if","else","for","while","do","switch","case","break","continue","class","extends","implements","import","export","from","default","new","this","super","true","false","null","undefined","void","typeof","instanceof","in","of","try","catch","finally","throw","async","await","yield","static","get","set","public","private","protected","readonly","interface","type","enum","namespace","abstract","as","is","keyof","infer","never","unknown","any","number","string","boolean","symbol","bigint","object","declare","module","require","export"];
 const JS_OPERATORS = /[+\-*/%=<>!&|^~?:]+/;
 
 type GrammarFactory = () => LanguageGrammar;

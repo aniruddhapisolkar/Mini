@@ -3,13 +3,11 @@
 import type {
   ModuleDescriptor, SemanticModel, RenderContext, RenderResult, RenderNode,
 } from "../MiniRender/core/interfaces.js";
-import type { RenderHandle, MeasureConstraints, MeasureResult } from "../MiniRender/core/types.js";
+import type { RenderHandle, MeasureResult } from "../MiniRender/core/types.js";
 import { register } from "../MiniRender/core/registry.js";
-import { tokenize, tokenizeIncremental, computeFoldRanges, getGrammar, listLanguages } from "./tokenizer.js";
+import { tokenize, tokenizeIncremental, computeFoldRanges } from "./tokenizer.js";
 import type { CodeModel, CodeToken, IncrementalState, FoldRange } from "./types.js";
 import { getTheme } from "./themes.js";
-import { TextProcessor } from "../MiniRender/text/index.js";
-const escapeHtml = TextProcessor.escapeHtml;
 
 function paintCode(wrapper: HTMLElement, m: CodeModel, opts: Record<string, unknown>): void {
   const themeId = (opts.theme as string) || "github-light";
@@ -96,12 +94,6 @@ function paintCode(wrapper: HTMLElement, m: CodeModel, opts: Record<string, unkn
       placeholder.textContent = `⋯ ${fold.end - fold.start} lines`;
       code.appendChild(lineEl);
       code.appendChild(placeholder);
-      if (collapsed.has(li + 1)) {
-        for (let k = fold.start + 1; k <= fold.end; k++) {
-          const el = lineEls[k - 1];
-          if (el) el.style.display = "none";
-        }
-      }
     }
     if (onLineClick) lineEl.addEventListener("click", (ev) => onLineClick(li + 1, ev as MouseEvent));
 

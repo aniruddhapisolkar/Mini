@@ -15,8 +15,6 @@ export function createTextStream(
 ): TextStreamController {
   const buffer: string[] = [];
   const progressCbs: Array<(partial: RenderHandle) => void> = [];
-  const backpressureCbs: Array<() => void> = [];
-  let flushed = false;
 
   const wrapper = document.createElement("div");
   wrapper.className = "mini-text mini-text-stream";
@@ -40,13 +38,10 @@ export function createTextStream(
       buffer.push(chunk);
       render();
     },
-    flush() {
-      flushed = true;
-      render();
-    },
+    flush() { render(); },
     onProgress(cb) { progressCbs.push(cb); },
-    pushData(rows: unknown[]) { /* not applicable for text */ },
-    onBackpressure(cb) { backpressureCbs.push(cb); },
+    pushData(_rows: unknown[]) { /* not applicable for text */ },
+    onBackpressure(_cb: () => void) { /* rendering is synchronous */ },
     getBuffer() { return buffer.join(""); },
   };
 

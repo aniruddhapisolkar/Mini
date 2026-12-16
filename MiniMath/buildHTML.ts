@@ -1,6 +1,6 @@
 // MiniMath — HTML builder (KaTeX-inspired span-based output)
 
-import type { ParseNode, Expression } from "./nodes.js";
+import type { Expression } from "./nodes.js";
 import { sizeCommands } from "./symbols.js";
 import { buildMathML } from "./buildMathML.js";
 

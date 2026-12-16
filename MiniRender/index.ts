@@ -1,11 +1,7 @@
 // MiniRender — default implementations of shared services (Phase 1, aligned with Cortana)
 
-import type {
-  BackendId, Diagnostic, ModuleKind, RenderHandle, RenderTarget, StyleScope,
-} from "./core/types.js";
-import type {
-  Backend, Cache, Diagnostics, RenderContext, RenderNode, ResourceManager, Scheduler,
-} from "./core/interfaces.js";
+import type { BackendId, Diagnostic, StyleScope } from "./core/types.js";
+import type { Cache, Diagnostics, ResourceManager, Scheduler } from "./core/interfaces.js";
 
 // ---- Diagnostics ----
 export class DefaultDiagnostics implements Diagnostics {
@@ -23,12 +19,10 @@ export class DefaultDiagnostics implements Diagnostics {
 // ---- Scheduler ----
 export class DefaultScheduler implements Scheduler {
   private queue: Array<() => void> = [];
-  private invalidated = new Set<string>();
   schedule(fn: () => void): void { this.queue.push(fn); }
-  invalidate(nodeId: string): void { this.invalidated.add(nodeId); }
+  invalidate(_nodeId: string): void { /* this scheduler only runs queued callbacks */ }
   flush(): void {
     const q = this.queue.splice(0);
-    this.invalidated.clear();
     for (const fn of q) fn();
   }
 }
