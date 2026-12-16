@@ -62,6 +62,17 @@ describe("MiniChart additional chart types", () => {
     expect((model as any).zoom.start).toBeGreaterThan(0);
   });
 
+  it("applies exactly one zoom step per wheel event after a redraw", () => {
+    const labels = Array.from({ length: 100 }, (_, i) => `l${i}`);
+    const { container, model } = render({ labels, datasets: [{ label: "d", data: labels.map((_, i) => i) }] });
+    const chart = container.querySelector(".mini-chart")!;
+    for (let i = 1; i <= 3; i++) {
+      chart.dispatchEvent(new window.WheelEvent("wheel", { deltaY: -1, cancelable: true }));
+      const { start, end } = (model as any).zoom;
+      expect(end - start).toBeCloseTo(0.8 ** i);
+    }
+  });
+
   it("downsamples large datasets", () => {
     const values = Array.from({ length: 5000 }, (_, i) => Math.sin(i / 10));
     expect(downsample(values, 100).length).toBe(100);

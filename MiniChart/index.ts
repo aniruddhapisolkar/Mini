@@ -616,11 +616,11 @@ function drawChart(source: ChartModel, into?: HTMLDivElement): HTMLDivElement {
 
     container.appendChild(svg);
 
-    // Wheel zooms and horizontal drag pans the category window.
-    if (["bar", "bar-horizontal", "line", "area", "mixed", "scatter", "bubble", "candlestick", "boxplot"].includes(m.type)) {
+    // The container survives interaction redraws, so bind its handlers only once.
+    if (!into && ["bar", "bar-horizontal", "line", "area", "mixed", "scatter", "bubble", "candlestick", "boxplot"].includes(m.type)) {
       container.addEventListener("wheel", (ev) => {
         ev.preventDefault();
-        const rect = svg.getBoundingClientRect();
+        const rect = container.querySelector("svg")!.getBoundingClientRect();
         const rel = (ev.clientX - rect.left - padding.left) / Math.max(1, plotW);
         zoomChart(source, ev.deltaY < 0 ? 0.8 : 1.25, Math.min(1, Math.max(0, rel)));
         drawChart(source, container);
