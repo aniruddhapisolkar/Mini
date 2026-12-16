@@ -305,7 +305,7 @@ export function renderMathInElement(root: HTMLElement, options: AutoRenderOption
   const walk = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent || "";
-      if (!text.includes(delims[0]?.left ?? "$") && !options.processEscapes) return;
+      if (!options.processEscapes && !delims.some(d => text.includes(d.left))) return;
       re.lastIndex = 0;
       let match: RegExpExecArray | null;
       let lastIndex = 0;
@@ -380,6 +380,8 @@ export function createIncrementalMath(container: HTMLElement, options: MathOptio
         spans = [];
         return { changedRanges: [{ start: 0, end: 1 }] };
       }
+      // The parse-error placeholder is not part of the tracked spans.
+      if (!spans.length && wrapper.firstChild) wrapper.replaceChildren();
       const { nodes, keys: nextKeys } = parsed;
       let prefix = 0;
       while (prefix < keys.length && prefix < nextKeys.length && keys[prefix] === nextKeys[prefix]) prefix++;

@@ -34,6 +34,23 @@ describe("MiniMath DOM rendering", () => {
     expect(root.textContent).toContain("C");
   });
 
+  it("finds formulas that use only the second configured delimiter", () => {
+    const root = document.createElement("div");
+    root.textContent = "inline $x$ only";
+    renderMathInElement(root);
+    expect(root.querySelector(".mini-math-autorender [data-latex]")?.getAttribute("data-latex")).toBe("x");
+  });
+
+  it("clears the error placeholder when an incremental update becomes valid", () => {
+    const host = document.createElement("div");
+    const inc = createIncrementalMath(host);
+    inc.update("{");
+    expect(host.querySelector(".katex-error")).not.toBeNull();
+    inc.update("x");
+    expect(host.querySelector(".katex-error")).toBeNull();
+    expect(host.querySelectorAll(".mini-math-node")).toHaveLength(1);
+  });
+
   it("patches only changed top-level nodes on update", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
