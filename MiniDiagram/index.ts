@@ -610,7 +610,9 @@ function renderClassSVG(model: any): string {
   return parts.join("");
 }
 
-function escapeXml(s: string): string { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function escapeXml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
 
 export const diagramModule: ModuleDescriptor = {
   id: "diagram",
@@ -629,18 +631,25 @@ export const diagramModule: ModuleDescriptor = {
     wrapper.className = "mini-diagram";
     wrapper.innerHTML = renderSVG(m);
     container.appendChild(wrapper);
-    const svg = wrapper.querySelector("svg");
+    let svg: SVGSVGElement | null = null;
     let disposeInteractions: (() => void) | undefined;
-    if (svg) {
-      applyDiagramAria(svg);
-      disposeInteractions = attachDiagramInteractions(svg, (m.metadata?.interactions as any) ?? {});
-    }
+    const bind = () => {
+      disposeInteractions?.();
+      disposeInteractions = undefined;
+      svg = wrapper.querySelector("svg");
+      if (svg) {
+        applyDiagramAria(svg);
+        disposeInteractions = attachDiagramInteractions(svg, (m.metadata?.interactions as any) ?? {});
+      }
+    };
+    bind();
     const handle: RenderHandle = {
       id: node.id,
       update(input) {
         const newModel = parseDiagram(String(input ?? ""));
         m = newModel;
         wrapper.innerHTML = renderSVG(m);
+        bind();
       },
       destroy() { disposeInteractions?.(); wrapper.remove(); },
       async export(format) {

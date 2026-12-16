@@ -253,7 +253,7 @@ function parseC4(src: string): ExtraDiagram["extra"]["data"] {
     if (/^C4\w*/i.test(line)) continue;
     const tm = line.match(/^title\s+(.+)$/i);
     if (tm) { title = tm[1]!.trim(); continue; }
-    const em = line.match(/^(\w+)\(\s*([^,]+)\s*,\s*"([^"]*)"(?:\s*,\s*"([^"]*)")?/);
+    const em = line.match(/^(?!Rel\b|BiRel\b)(\w+)\(\s*([^,]+)\s*,\s*"([^"]*)"(?:\s*,\s*"([^"]*)")?/i);
     if (em) { elements.push({ id: em[2]!.trim(), kind: em[1]!, label: em[3]!, ...(em[4] ? { sub: em[4] } : {}) }); continue; }
     const rm = line.match(/^(?:Rel|BiRel)\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*"([^"]*)"/i);
     if (rm) links.push({ from: rm[1]!.trim(), to: rm[2]!.trim(), label: rm[3]! });

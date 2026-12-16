@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll } from "vitest";
 import { JSDOM } from "jsdom";
-import { parseDiagram, renderSVG, registerShape, routeEdge, pointsToAttribute } from "../MiniDiagram/index.js";
+import { parseDiagram, renderSVG, registerShape, routeEdge, pointsToAttribute, diagramModule } from "../MiniDiagram/index.js";
 import { attachDiagramInteractions, applyDiagramAria } from "../MiniDiagram/interact.js";
 
 beforeAll(() => {
@@ -62,6 +62,43 @@ describe("MiniDiagram interactions and routing", () => {
     expect(points.length).toBeGreaterThan(2);
     expect(pointsToAttribute(points)).toContain(",");
     expect(routeEdge({ x: 0, y: 0 }, { x: 10, y: 0 }, []).length).toBe(2);
+  });
+
+  it("parses C4 relations without turning them into elements", () => {
+    const model = parseDiagram('C4Context\n  Person(user, "User", "A person")\n  System(sys, "System", "Does things")\n  Rel(user, sys, "Uses")') as any;
+    expect(model.extra.data.elements).toHaveLength(2);
+    expect(model.extra.data.links).toEqual([{ from: "user", to: "sys", label: "Uses" }]);
+  });
+
+  it("escapes quotes in node attributes", () => {
+    const svg = renderSVG(parseDiagram('graph TD\n  A["x" data-injected="1"]'));
+    expect(svg).not.toContain('data-injected="1"');
+    expect(svg).toContain('data-label="&quot;x&quot; data-injected=&quot;1&quot;"');
+  });
+
+  it("keeps node dragging when background panning is disabled", () => {
+    const model = parseDiagram("graph TD\n  A --> B");
+    const host = document.createElement("div");
+    host.innerHTML = renderSVG(model);
+    document.body.appendChild(host);
+    const svg = host.querySelector("svg")!;
+    const node = svg.querySelector("g[data-node-id]") as SVGGElement;
+    const MouseEventCtor = (globalThis as any).window.MouseEvent;
+    const dispose = attachDiagramInteractions(svg, { pan: false });
+    node.dispatchEvent(new MouseEventCtor("pointerdown", { clientX: 10, clientY: 10, bubbles: true }));
+    node.dispatchEvent(new MouseEventCtor("pointermove", { clientX: 30, clientY: 10, bubbles: true }));
+    expect(node.getAttribute("transform")).toMatch(/^translate\(/);
+    dispose();
+  });
+
+  it("keeps interactions working after an update", () => {
+    const host = document.createElement("div");
+    const { handle } = diagramModule.render(diagramModule.parse("graph TD\n  A --> B"), { container: { element: host } } as any);
+    handle.update("graph TD\n  A --> C");
+    const node = host.querySelector("g[data-node-id]") as SVGGElement;
+    expect(node.getAttribute("role")).toBe("button");
+    node.dispatchEvent(new (globalThis as any).window.Event("click", { bubbles: true }));
+    expect(node.getAttribute("aria-pressed")).toBe("true");
   });
 
   it("uses registered custom shapes", () => {

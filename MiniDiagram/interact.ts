@@ -94,29 +94,29 @@ export function attachDiagramInteractions(svg: SVGSVGElement, options: DiagramIn
       if (target.closest("g[data-node-id]")) return;
       panning = { x: (ev as PointerEvent).clientX, y: (ev as PointerEvent).clientY };
     });
-    on("pointermove", (ev) => {
-      if (dragging) {
-        const e = ev as PointerEvent;
-        const vb = viewBoxOf(svg);
-        const rect = svg.getBoundingClientRect();
-        const nx = dragging.dx + ((e.clientX - dragging.x) / Math.max(1, rect.width)) * vb.w;
-        const ny = dragging.dy + ((e.clientY - dragging.y) / Math.max(1, rect.height)) * vb.h;
-        dragging.node.setAttribute("transform", `translate(${nx} ${ny})`);
-        return;
-      }
-      if (!panning) return;
+  }
+  on("pointermove", (ev) => {
+    if (dragging) {
       const e = ev as PointerEvent;
       const vb = viewBoxOf(svg);
       const rect = svg.getBoundingClientRect();
-      view.x -= ((e.clientX - panning.x) / Math.max(1, rect.width)) * vb.w;
-      view.y -= ((e.clientY - panning.y) / Math.max(1, rect.height)) * vb.h;
-      panning = { x: e.clientX, y: e.clientY };
-      setViewBox(svg, view);
-      cull();
-      notify();
-    });
-    on("pointerup", () => { panning = null; dragging = null; });
-  }
+      const nx = dragging.dx + ((e.clientX - dragging.x) / Math.max(1, rect.width)) * vb.w;
+      const ny = dragging.dy + ((e.clientY - dragging.y) / Math.max(1, rect.height)) * vb.h;
+      dragging.node.setAttribute("transform", `translate(${nx} ${ny})`);
+      return;
+    }
+    if (!panning) return;
+    const e = ev as PointerEvent;
+    const vb = viewBoxOf(svg);
+    const rect = svg.getBoundingClientRect();
+    view.x -= ((e.clientX - panning.x) / Math.max(1, rect.width)) * vb.w;
+    view.y -= ((e.clientY - panning.y) / Math.max(1, rect.height)) * vb.h;
+    panning = { x: e.clientX, y: e.clientY };
+    setViewBox(svg, view);
+    cull();
+    notify();
+  });
+  on("pointerup", () => { panning = null; dragging = null; });
 
   for (const node of nodes()) {
     const id = node.getAttribute("data-node-id") ?? "";
