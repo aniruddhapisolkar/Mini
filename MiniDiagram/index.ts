@@ -56,6 +56,34 @@ function parseNodeToken(tok: string): { id: string; label: string; shape: string
   return { id, label: rest || id, shape: "rect" };
 }
 
+/** Split flowchart source at newlines and semicolons outside labels and shapes. */
+function flowchartStatements(source: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let depth = 0;
+  let quote = false;
+  let edgeLabel = false;
+  for (const ch of source) {
+    if (quote) { cur += ch; if (ch === '"') quote = false; continue; }
+    if (ch === '"') { quote = true; cur += ch; continue; }
+    if (ch === "|" && depth === 0) { edgeLabel = !edgeLabel; cur += ch; continue; }
+    if (!edgeLabel) {
+      if (ch === "[" || ch === "(" || ch === "{") depth++;
+      else if (ch === "]" || ch === ")" || ch === "}") depth = Math.max(0, depth - 1);
+      if ((ch === "\n" || ch === ";") && depth === 0) {
+        const statement = cur.trim();
+        if (statement) out.push(statement);
+        cur = "";
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  const last = cur.trim();
+  if (last) out.push(last);
+  return out;
+}
+
 export function parseDiagram(source: string): DiagramModel {
   const trimmed = source.trim();
   const extra = parseExtra(source);
@@ -89,7 +117,7 @@ export function parseDiagram(source: string): DiagramModel {
   if (/^sequenceDiagram\b/i.test(trimmed)) {
     return parseSequenceDiagram(trimmed);
   }
-  const lines = source.split(/\n/).map(l => l.trim()).filter(Boolean);
+  const lines = flowchartStatements(source);
   let direction: DiagramModel["direction"] = "TD";
   const nodes = new Map<string, DiagramNode>();
   const edges: DiagramEdge[] = [];
@@ -105,6 +133,8 @@ export function parseDiagram(source: string): DiagramModel {
   };
 
   for (const line of lines) {
+    if (line.startsWith("%%")) continue;
+    if (/^(?:classDef|class|style|linkStyle|click|accTitle|accDescr)\b/.test(line) || /^direction\s+(?:TB|TD|BT|RL|LR)\b/.test(line)) continue;
     if (/^(graph|flowchart)\s+(TD|LR|BT|RL|TB)/i.test(line)) {
       const m = line.match(/(TD|LR|BT|RL|TB)/i);
       direction = (m ? m[1]!.toUpperCase() : "TD") as any;

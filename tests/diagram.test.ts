@@ -24,6 +24,11 @@ describe("MiniDiagram", () => {
     const m = parseDiagram("graph TD\nA -->|yes| B");
     expect(m.edges[0].label).toBe("yes");
   });
+  it("splits semicolon-separated statements and skips styling directives", () => {
+    const m = parseDiagram("graph TD; A[Start] --> B[End]; style A fill:#f00; %% note;");
+    expect(m.nodes.map(n => n.label)).toEqual(["Start", "End"]);
+    expect(m.edges).toHaveLength(1);
+  });
 });
 
 describe("MiniDiagram correctness regressions", () => {
