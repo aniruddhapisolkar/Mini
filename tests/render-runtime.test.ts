@@ -77,6 +77,15 @@ describe("MiniRender runtime services", () => {
     expect(diffNodes(prev, prev)).toEqual([]);
   });
 
+  it("replaces the root in place and removes fields absent from the new root", () => {
+    const prev = tree();
+    prev.metadata = { label: "old" };
+    const next: RenderNode = { id: "replacement", kind: "text" };
+    expect(applyPatches(prev, diffNodes(prev, next))).toBe(1);
+    expect(prev).toStrictEqual(next);
+    expect(diffNodes(prev, next)).toEqual([]);
+  });
+
   it("applies ARIA attributes and announces messages", () => {
     const el = document.createElement("div");
     const dispose = applyAria(el, { role: "img", label: "chart", hidden: false, live: "polite" });

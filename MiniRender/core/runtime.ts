@@ -152,10 +152,14 @@ export function applyPatches(root: RenderNode, patches: Patch[]): number {
   for (const patch of patches) {
     if (patch.type === "replace") {
       if (patch.path.length === 0) {
+        root.id = patch.node.id;
         root.kind = patch.node.kind;
         if (patch.node.bounds) root.bounds = patch.node.bounds;
+        else delete root.bounds;
         if (patch.node.metadata) root.metadata = patch.node.metadata;
+        else delete root.metadata;
         if (patch.node.children) root.children = patch.node.children;
+        else delete root.children;
         applied++;
         continue;
       }
