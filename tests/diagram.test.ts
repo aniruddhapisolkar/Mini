@@ -172,6 +172,11 @@ describe("MiniDiagram additional diagram types", () => {
     });
   }
 
+  it("draws declared links between Wardley map components", () => {
+    const svg = renderSVG(parseDiagram(cases.wardley!));
+    expect(svg).toContain('<line x1="230" y1="40" x2="116" y2="88"');
+  });
+
   it("keeps flowchart parsing unchanged", () => {
     const model = parseDiagram("graph TD\n  A[Start] --> B[End]");
     expect(model.diagramType).toBe("flowchart");

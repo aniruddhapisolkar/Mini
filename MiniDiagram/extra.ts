@@ -366,7 +366,7 @@ function parseWardley(src: string): ExtraDiagram["extra"]["data"] {
     const cm = line.match(/^component\s+(\w+)\s*\[\s*([\d.]+)\s*,\s*([\d.]+)\s*\]$/i);
     if (cm) { components.push({ name: cm[1]!, x: Number(cm[2]), y: Number(cm[3]) }); continue; }
     const am = line.match(/^anchor\s+(\w+)/i);
-    if (am) components.push({ name: am[1]!, x: 0.5, y: 1 }); continue;
+    if (am) { components.push({ name: am[1]!, x: 0.5, y: 1 }); continue; }
     const linkMatch = /^(\w+)\s*(?:->|-->)\s*(\w+)/.exec(line);
     const from = linkMatch?.[1] ?? "";
     const to = linkMatch?.[2] ?? "";
