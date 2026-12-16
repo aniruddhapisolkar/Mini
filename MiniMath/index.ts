@@ -267,6 +267,7 @@ function buildDelimiterRe(delims: MathDelimiter[], processEscapes: boolean): { r
   const parts: string[] = [];
   const kinds: Array<{ display: boolean; group: string }> = [];
   delims.forEach((d, i) => {
+    if (!d.left || !d.right) return;
     parts.push(`(?<l${i}>${escRe(d.left)})(?<m${i}>[\\s\\S]+?)${escRe(d.right)}`);
     kinds.push({ display: d.display, group: `m${i}` });
   });
@@ -276,7 +277,7 @@ function buildDelimiterRe(delims: MathDelimiter[], processEscapes: boolean): { r
     parts.push(`(?<li>\\\\\\()(?<mi>[\\s\\S]+?)\\\\\\)`);
     kinds.push({ display: false, group: "mi" });
   }
-  return { re: new RegExp(parts.join("|"), "g"), kinds };
+  return { re: parts.length ? new RegExp(parts.join("|"), "g") : /(?!)/g, kinds };
 }
 
 /** Copy the LaTeX source of every rendered formula under `root` on click. */

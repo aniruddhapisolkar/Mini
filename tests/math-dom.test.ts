@@ -34,6 +34,14 @@ describe("MiniMath DOM rendering", () => {
     expect(root.textContent).toContain("C");
   });
 
+  it("ignores empty or incomplete delimiters without looping", () => {
+    const root = document.createElement("div");
+    root.textContent = "plain $x$";
+    renderMathInElement(root, { delimiters: [] });
+    renderMathInElement(root, { delimiters: [{ left: "", right: "", display: false }] });
+    expect(root.querySelector(".mini-math-autorender")).toBeNull();
+  });
+
   it("finds formulas that use only the second configured delimiter", () => {
     const root = document.createElement("div");
     root.textContent = "inline $x$ only";
