@@ -43,6 +43,19 @@ describe("MiniChart additional chart types", () => {
     expect(container.querySelectorAll("rect[data-value]").length).toBe(4);
   });
 
+  it("uses all sample groups for an unlabeled box plot", () => {
+    const { container } = render({ datasets: [{ data: [], samples: [[1, 2], [3, 4], [5, 6]] }] }, { type: "boxplot" });
+    expect(container.querySelectorAll("rect[data-value]")).toHaveLength(3);
+  });
+
+  it("counts all observations in a histogram, including large inputs", () => {
+    const data = Array.from({ length: 200_000 }, (_, i) => i % 4);
+    const { container } = render({ datasets: [{ data }] }, { type: "histogram", bins: 2 });
+    const counts = Array.from(container.querySelectorAll("rect[data-value]"), rect => Number(rect.getAttribute("data-value")));
+    expect(counts).toEqual([100_000, 100_000]);
+    expect(histogramBins(data, 2).map(bin => bin.count)).toEqual(counts);
+  });
+
   it("supports a logarithmic y scale", () => {
     const { container } = render({ labels: ["a", "b"], datasets: [{ label: "d", data: [1, 1000] }] }, { type: "line", scale: "logarithmic" });
     expect(container.innerHTML).not.toContain("NaN");

@@ -98,8 +98,12 @@ export function quartiles(values: number[]): [number, number, number, number, nu
 /** Bin `values` into `bins` equal-width buckets. */
 export function histogramBins(values: number[], bins = 10): Array<{ from: number; to: number; count: number }> {
   if (!values.length || bins < 1) return [];
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  let min = values[0]!;
+  let max = min;
+  for (const value of values) {
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
   const width = (max - min) / bins || 1;
   const out = Array.from({ length: bins }, (_, i) => ({ from: min + i * width, to: min + (i + 1) * width, count: 0 }));
   for (const v of values) out[Math.min(bins - 1, Math.floor((v - min) / width))]!.count++;
@@ -233,9 +237,10 @@ export const chartModule: ModuleDescriptor = {
 
 /** Apply the zoom window and downsampling to produce the rendered view. */
 function viewModel(source: ChartModel): ChartModel {
+  if (source.type === "histogram") return source; // Bin every observation, not a downsampled series.
   const maxPoints = source.maxPoints ?? 2000;
   const zoom = source.zoom ?? { start: 0, end: 1 };
-  const count = Math.max(source.labels.length, ...source.datasets.map(d => Math.max(d.data.length, d.ohlc?.length ?? 0)), 1);
+  const count = source.datasets.reduce((n, d) => Math.max(n, d.data.length, d.ohlc?.length ?? 0, d.samples?.length ?? 0), Math.max(source.labels.length, 1));
   const from = Math.max(0, Math.floor(zoom.start * count));
   const to = Math.min(count, Math.max(from + 1, Math.ceil(zoom.end * count)));
   const datasets = source.datasets.map(ds => {
